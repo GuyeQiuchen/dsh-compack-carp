@@ -144,16 +144,14 @@ dsh plugin --profile web add dsh-fish-jiyu
 
 ## 变更
 
-**1.5.2（2026-12-13）**
+**1.5.3（2026-12-13）**
 
-- 兼容 DSH 0.3.0-rc.1：`engines.dsh` 与 `peerDependencies`（`dsh-compaction` / `dsh-llm` /
-  `dsh-util-values`）升到 `^0.3.0-rc.1`，`schemastery` 升到 `^3.20.0`。0.3 的加载器只认
-  `engines.dsh`，不满足就把整个 bundle 静默跳过——升级客户端后插件「消失」就是这个原因。
-- 测试跟着 0.3 的会话 API 走：`Session` 从 `dsh-session` 挪到 `dsh-session-store`，构造改成
-  `checkSessionLog` + `ArraySessionData` + `Session.fromData`；断言里的 seq 改成 0 起（真实会话日志
-  本来就是 0 起）。全量 385 项通过。
+- 默认关掉宿主自带的工具结果裁剪（`dsh-compaction-tool-result-pruner`）。它和小切做同一件事，
+  但挑较早的结果下刀，一次改写就让后面整段缓存作废；两个同时开着时下一条请求会从最早的
+  刀口重读。想用宿主那个就把 `cordis.patch.yml` 里那两行删掉。
+- 细节见 [docs/CHANGES-1.5.3.md](docs/CHANGES-1.5.3.md)。
 
-历史变更（1.5.1 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
+历史变更（1.5.2 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
 
 ## 开发与测试
 

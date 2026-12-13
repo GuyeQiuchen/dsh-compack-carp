@@ -10,6 +10,12 @@
 # （非 web profile 没有 dsh-web-app 那层兜底，撞名会直接抛）
 - id: compaction-basic
   disabled: true
+# 宿主自带的工具结果裁剪（dsh-compaction-tool-result-pruner）：做的是和小切
+# 同样的事，但它挑的是较早的结果下刀，一次改历史就让从刀口往后的缓存全部作废。
+# 小切（toolPrune）已经在回合尾巴做同一件事且刀口更靠后，两个同时动手会从最早
+# 那个刀口整段重读。这里默认关掉宿主那个，想用就把下面两行删掉。
+- id: tool-result-pruner
+  disabled: true
 - insert:
   - id: compaction-jiyu
     name: 'dsh-fish-jiyu/engine'
