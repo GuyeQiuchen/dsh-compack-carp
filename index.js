@@ -766,10 +766,15 @@ export class FishLinearEngine extends DefaultEngine {
       }
       let summaryInfo = { status: 'skipped', reason: 'off' }
       let blockSummaries = new Map()
+      // 2026-12-12（主人定）：只给"本轮从原文掉下来的块"摘要。
+      // 继承块已经过了"原文→事实"这一步，再送模型就是把上一轮的摘要当原料重写一遍
+      // （摘要的摘要），措辞会逐轮漂，还白花一次调用。它的事实行由 eventBody 里的
+      // carriedSourceLine 逐字节沿用，不需要模型。
+      const summaryInput = blocks.filter((block) => block.carried === undefined && block.checkpointCard !== true)
       if (summaryConfig.mode === 'on' && strategy === 'event') {
         try {
           const llmForSummary = typeof this.ctx?.get === 'function' ? this.ctx.get('llm') : undefined
-          const out = await summarizeBlocks({ blocks, config: summaryConfig, llm: llmForSummary, signal })
+          const out = await summarizeBlocks({ blocks: summaryInput, config: summaryConfig, llm: llmForSummary, signal })
           blockSummaries = out.summaries
           summaryInfo = {
             status: out.status,
@@ -805,7 +810,8 @@ export class FishLinearEngine extends DefaultEngine {
       // 免得"以为摘要更可信"却少留了原文、事件行还是老拼接。
       // 覆盖率门槛（审计 F11）：只成功 1 块也切 69/20/10，等于"以为摘要更可信却少留了原文"。
       // 半数以上的块有摘要才认，否则维持 79/15/5（摘要照样用在它覆盖的块上）。
-      const summaryCoverage = blocks.length === 0 ? 0 : blockSummaries.size / blocks.length
+      // 覆盖率只算"本轮需要摘要的块"（继承块不进模型，不能计入分母，否则虚高）。
+      const summaryCoverage = summaryInput.length === 0 ? 0 : blockSummaries.size / summaryInput.length
       const shares = eventShares(summaryCoverage >= 0.5, this.config ?? {})
       // —— 事件合并（分层：摘要之后、降级之前）。只把"有摘要的事件行"丢给模型判同题，
       // 它说能并的才并；它说没有/调用失败，投影就照常降级。见 lib/event-merge.js。

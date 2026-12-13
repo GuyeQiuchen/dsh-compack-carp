@@ -152,3 +152,56 @@ test('模型跟随 H：没单独配就用 handoff 那一对，单独配了以它
   assert.deepEqual(resolveModelTarget({ provider: 'local-ollama', model: 'qwen2.5' }, h), { provider: 'local-ollama', model: 'qwen2.5' })
   assert.deepEqual(resolveModelTarget({ model: 'deepseek-pro' }, h), { provider: 'deepseek-account', model: 'deepseek-pro' })
 })
+
+test('继承块不进模型：carried 的一律跳过，只给本轮新块摘要', async () => {
+  const seen = []
+  const llm = {
+    stream: (req) => (async function* () {
+      seen.push(req?.messages?.[0]?.content?.[0]?.text ?? '')
+      yield { type: 'text-delta', text: '[seq 10-11] 新块写了一句\n' }
+    })(),
+  }
+  const out = await summarizeBlocks({
+    blocks: [
+      { startSeq: 1, endSeq: 2, text: '[块 seq 1-1] 上一轮已经是事实行', carried: 1 },
+      { startSeq: 8, endSeq: 9, text: '[块 seq 8-8] 上一轮已经是关键词', carried: 2 },
+      { startSeq: 10, endSeq: 12, text: '本轮刚从原文掉下来的块，内容很长' },
+    ],
+    config: { mode: 'on', provider: 'p', model: 'm' },
+    llm,
+  })
+  assert.equal(out.status, 'generated')
+  assert.equal(out.blocks, 1, '只有一块真的进了模型')
+  assert.equal(out.summaries.has('1-1'), false, '继承块不该有摘要')
+  assert.equal(out.summaries.has('8-8'), false)
+  assert.equal(out.summaries.get('10-11'), '新块写了一句')
+  assert.equal(seen.length, 1)
+  assert.match(seen[0], /本轮刚从原文掉下来的块/)
+  assert.doesNotMatch(seen[0], /上一轮已经是/)
+})
+
+test('全是继承块时一次调用都不发', async () => {
+  let called = 0
+  const llm = { stream: () => { called += 1; throw new Error('不该被调用') } }
+  const out = await summarizeBlocks({
+    blocks: [{ startSeq: 1, endSeq: 2, text: '[块 seq 1-1] 旧行', carried: 1 }],
+    config: { mode: 'on', provider: 'p', model: 'm' },
+    llm,
+  })
+  assert.equal(called, 0)
+  assert.equal(out.status, 'skipped')
+  assert.equal(out.reason, 'empty')
+})
+
+test('独立检查点卡片块也不进模型（它已经是"一行载体"）', async () => {
+  let called = 0
+  const llm = { stream: () => { called += 1; throw new Error('不该被调用') } }
+  const out = await summarizeBlocks({
+    blocks: [{ startSeq: 1, endSeq: 30, text: '[本轮操作 · seq 1-30] 命令…', checkpointCard: true }],
+    config: { mode: 'on', provider: 'p', model: 'm' },
+    llm,
+  })
+  assert.equal(called, 0)
+  assert.equal(out.status, 'skipped')
+  assert.equal(out.reason, 'empty')
+})
