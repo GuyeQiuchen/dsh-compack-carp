@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
+import { KNOWN_SESSION_EVENT_TYPES, checkSessionLog } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import { restoreReleasedV4Artifact } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { resolveConfig } from '../lib/engine/base.js'
 import { FishLinearEngine } from '../index.js'
@@ -19,8 +21,47 @@ import {
 
 const header = { version: 4, id: 's', createdAt: Date.now(), cwd: '/tmp', isSeeded: false, delegationDepth: 0, agentPreset: 'standard' }
 
+// 2026-12-13：DSH 0.3 把 Session 从 @deepseek-ai/dsh-session 挪到了 dsh-session-store，
+// 原来的 Session.create(id, events, header) 也不在了。这里按新包给的公开构造路径来：
+// checkSessionLog 校验一份空日志，ArraySessionData 接管它，再由 Session.fromData 建出会话。
+class FakeSession {
+  constructor(header) {
+    this.header = header
+    const log = checkSessionLog(header.id, header, [], 0)
+    this.session = Session.fromData(new ArraySessionData(log, undefined), { mode: 'create' })
+  }
+
+  get surface() {
+    return this.session.surface
+  }
+
+  get id() {
+    return this.session.id
+  }
+
+  get seq() {
+    return this.session.seq
+  }
+
+  deriveMessages() {
+    return this.session.deriveMessages()
+  }
+
+  append(type, data, opts = {}) {
+    return this.session.append(type, data, opts)
+  }
+
+  snapshotEvents() {
+    return this.session.snapshotEvents()
+  }
+
+  eventAt(seq) {
+    return this.session.eventAt(seq)
+  }
+}
+
 function makeSession(events) {
-  const session = Session.create('s', [], header)
+  const session = new FakeSession(header)
   for (const event of events) {
     const { type, data, opts } = event
     session.append(type, data, opts)
@@ -89,7 +130,7 @@ test('只切成功、明确 exit 0、允许工具且超过阈值的工具结果'
   ]
   const session = makeSession(events)
   const out = collectTurnToolResults(session, 1)
-  assert.deepEqual(out.map((item) => item.seq), [3])
+  assert.deepEqual(out.map((item) => item.seq), [2])
   assert.equal(out[0].toolName, 'bash')
   assert.equal(out[0].exitCode, 0)
   assert.ok(out[0].saved > 0)
@@ -144,7 +185,7 @@ test('未知 exitCode 的 bash 不切；非 bash 允许由 isError 判断', () =
   ]
   const session = makeSession(events)
   const out = collectTurnToolResults(session, 1)
-  assert.deepEqual(out.map((item) => item.seq), [4])
+  assert.deepEqual(out.map((item) => item.seq), [3])
   assert.equal(out[0].toolName, 'web_fetch')
 })
 
@@ -155,14 +196,14 @@ test('读文件类（sed/cat/grep）：大结果 3,000 起切，小结果不切'
     { type: 'assistant/message', data: assistantCall('c1', 'bash', 'cat big.log').data, opts: { surfaceOp: 'append' } },
     { type: 'tool/result', data: toolResult(2, 'x'.repeat(12000), { toolCallId: 'c1' }).data, opts: { surfaceOp: 'append' } },
   ]
-  assert.deepEqual(collectTurnToolResults(makeSession(big), 1).map((item) => item.seq), [2])
+  assert.deepEqual(collectTurnToolResults(makeSession(big), 1).map((item) => item.seq), [1])
 
   const grepBig = [
     { type: 'assistant/message', data: assistantCall('c2', 'bash', 'grep -R foo .').data, opts: { surfaceOp: 'append' } },
     { type: 'tool/result', data: toolResult(4, 'y'.repeat(12000), { toolCallId: 'c2' }).data, opts: { surfaceOp: 'append' } },
   ]
   const cut = collectTurnToolResults(makeSession(grepBig), 1)
-  assert.deepEqual(cut.map((item) => item.seq), [2])
+  assert.deepEqual(cut.map((item) => item.seq), [1])
   assert.equal(cut[0].commandClass, 'file')
 
   // 3,000 以下不切（普通 bash 门槛 1,500 会切，这一档刻意更高）
@@ -211,7 +252,7 @@ test('替换单条 tool/result：配对、surface 长度、seq 顺序不变，�
   const last = session.deriveMessages().at(-1)
   assert.equal(last.role, 'tool')
   assert.equal(last.toolCallId, 'c1')
-  assert.match(last.content[0].text, /seq 3/)
+  assert.match(last.content[0].text, /seq 2/)
   assert.equal(session.snapshotEvents().some((event) => event.type === 'compaction/start' || event.type === 'compaction/summary'), false)
 })
 
@@ -256,7 +297,7 @@ test('给回合范围时只扫本回合，结果与全量扫描一致', () => {
   const events = [userMessage(), assistantCall(), toolResult(3, 'x'.repeat(12000))]
   const session = makeSession(events)
   const full = selectTurnPrunings(session, 1)
-  const ranged = selectTurnPrunings(session, 1, undefined, { fromSeq: 1, toSeq: 4 })
+  const ranged = selectTurnPrunings(session, 1, undefined, { fromSeq: 0, toSeq: 2 })
   assert.deepEqual(ranged.selected.map((item) => item.seq), full.selected.map((item) => item.seq))
   assert.equal(ranged.selected[0].tokens, full.selected[0].tokens)
 })
@@ -297,7 +338,7 @@ test('bash 分段：读文件类走 3000 档，查询命令更低阈值，普通
   const querySession = makeSession(queryEvents)
   assert.deepEqual(collectTurnToolResults(querySession, 1).map((item) => item.seq), [])
   const query = collectTurnToolResults(querySession, 1, { bashQueryMinTokens: 800 })
-  assert.deepEqual(query.map((item) => item.seq), [2])
+  assert.deepEqual(query.map((item) => item.seq), [1])
   assert.equal(query[0].commandClass, 'query')
 
   const runEvents = [
@@ -317,13 +358,13 @@ test('旧屏过期：当前回合读到新屏时，更早的屏幕即使不大�
   const session = makeSession(events)
   assert.deepEqual(collectStaleScreenResults(session, 2, { staleScreens: false }), [])
   const stale = collectStaleScreenResults(session, 2, { staleScreens: true })
-  assert.deepEqual(stale.map((item) => item.seq), [2])
+  assert.deepEqual(stale.map((item) => item.seq), [1])
   assert.equal(stale[0].reason, 'stale-screen')
-  assert.equal(stale[0].newerSeq, 4)
+  assert.equal(stale[0].newerSeq, 3)
   assert.match(stale[0].digest, /旧屏/)
-  assert.match(stale[0].digest, /seq 4/)
+  assert.match(stale[0].digest, /seq 3/)
   // 新屏本身不在旧屏候选里
-  assert.equal(stale.some((item) => item.seq === 4), false)
+  assert.equal(stale.some((item) => item.seq === 3), false)
   // 当前回合没有读屏时不触发
   assert.deepEqual(collectStaleScreenResults(session, 3, { staleScreens: true }), [])
   // 旧屏通道也必须遵守工具白名单 / 保护名单
@@ -339,11 +380,11 @@ test('旧屏成批：连续读屏后只留最新一屏，旧屏一起进候选',
     events.push({ type: 'tool/result', data: toolResult(i * 2, 's'.repeat(2000), { toolCallId: `c${i}`, turn: i }).data, opts: { surfaceOp: 'append' } })
   }
   const session = makeSession(events)
-  const out = selectTurnPrunings(session, 10, { staleScreens: true, staleScreenMinTokens: 200 }, { fromSeq: 19, toSeq: 20 })
+  const out = selectTurnPrunings(session, 10, { staleScreens: true, staleScreenMinTokens: 200 }, { fromSeq: 18, toSeq: 19 })
   assert.equal(out.candidates.length, 9)
-  assert.deepEqual(out.candidates.map((item) => item.seq), [2, 4, 6, 8, 10, 12, 14, 16, 18])
+  assert.deepEqual(out.candidates.map((item) => item.seq), [1, 3, 5, 7, 9, 11, 13, 15, 17])
   assert.equal(out.candidates.every((item) => item.reason === 'stale-screen'), true)
-  assert.equal(out.selected.some((item) => item.seq === 20), false)
+  assert.equal(out.selected.some((item) => item.seq === 19), false)
 })
 
 
@@ -372,7 +413,7 @@ test('带图/附件的结果永不切，避免摘要丢图', () => {
 
 function makeTurnSession() {
   const header = { version: 4, id: 's', createdAt: Date.now(), cwd: '/tmp', isSeeded: false, delegationDepth: 0, agentPreset: 'standard' }
-  const session = Session.create('s', [], header)
+  const session = new FakeSession(header)
   session.append('turn/start', { turn: 1 })
   session.append('user/message', { role: 'user', content: [{ type: 'text', text: '跑一下' }], source: { kind: 'user' } }, { surfaceOp: 'append' })
   session.append('step/start', { turn: 1, step: 1 })
@@ -398,7 +439,7 @@ test('同一 turn 二次 turn-stopping 不被跳过；turn/end 清理起点', ()
     on(name, fn) { handlers[name] = fn; return () => {} },
   }
   engine._installToolPrune(ctx)
-  handlers['session/event'](session, { type: 'turn/start', seq: 1 })
+  handlers['session/event'](session, { type: 'turn/start', seq: 0 })
   const payload = { agent: { session }, turn: 1 }
   handlers['agent/turn-stopping'](payload)
   assert.equal(calls.length, 1)
@@ -407,7 +448,7 @@ test('同一 turn 二次 turn-stopping 不被跳过；turn/end 清理起点', ()
   session.append('tool/result', toolResult(99, 'y'.repeat(12000), { toolCallId: 'c2' }).data, { surfaceOp: 'append' })
   handlers['agent/turn-stopping'](payload)
   assert.equal(calls.length, 2)
-  assert.equal(calls[1][2].fromSeq, 1)
+  assert.equal(calls[1][2].fromSeq, 0)
 
   handlers['session/event'](session, { type: 'turn/end' })
   assert.equal(engine._toolPruneTurnStart.has('s'), false)
@@ -419,13 +460,13 @@ test('同一 turn 第二次收尾只处理新增结果，不重复切已替换�
     toolResult(2, 'x'.repeat(12000)),
   ])
   const first = selectTurnPrunings(session, 1)
-  assert.deepEqual(first.selected.map((item) => item.seq), [2])
+  assert.deepEqual(first.selected.map((item) => item.seq), [1])
   assert.equal(applyPrunings(session, first.selected).pruned.length, 1)
 
   session.append('assistant/message', assistantCall('c2').data, { surfaceOp: 'append' })
   session.append('tool/result', toolResult(4, 'y'.repeat(12000), { toolCallId: 'c2' }).data, { surfaceOp: 'append' })
   const second = selectTurnPrunings(session, 1)
-  assert.deepEqual(second.selected.map((item) => item.seq), [5])
+  assert.deepEqual(second.selected.map((item) => item.seq), [4])
 })
 
 function validateSession(session) {
@@ -471,7 +512,7 @@ test('allowMissingExit：打开后放行无退出码，但仍拒绝 isError 与�
     { type: 'tool/result', data: toolResult(7, 'z'.repeat(12000), { toolCallId: 'c3', exitCode: 1 }).data, opts: { surfaceOp: 'append' } },
   ]
   const out = collectTurnToolResults(makeSession(events), 1, { ...TOOL_PRUNE_DEFAULTS, allowMissingExit: true })
-  assert.deepEqual(out.map((item) => item.seq), [3], '只放行无退出码且非错误的那条')
+  assert.deepEqual(out.map((item) => item.seq), [2], '只放行无退出码且非错误的那条')
   assert.equal(out[0].exitCode, undefined)
 })
 

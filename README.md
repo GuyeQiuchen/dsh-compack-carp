@@ -144,6 +144,15 @@ dsh plugin --profile web add dsh-fish-jiyu
 
 ## 变更
 
+**1.5.2（2026-12-13）**
+
+- 兼容 DSH 0.3.0-rc.1：`engines.dsh` 与 `peerDependencies`（`dsh-compaction` / `dsh-llm` /
+  `dsh-util-values`）升到 `^0.3.0-rc.1`，`schemastery` 升到 `^3.20.0`。0.3 的加载器只认
+  `engines.dsh`，不满足就把整个 bundle 静默跳过——升级客户端后插件「消失」就是这个原因。
+- 测试跟着 0.3 的会话 API 走：`Session` 从 `dsh-session` 挪到 `dsh-session-store`，构造改成
+  `checkSessionLog` + `ArraySessionData` + `Session.fromData`；断言里的 seq 改成 0 起（真实会话日志
+  本来就是 0 起）。全量 385 项通过。
+
 **1.5.1（2026-12-13）**
 
 - 修掉「摘要的摘要」：模型摘要只喂本轮从原文掉下来的块，继承块与独立检查点卡片不再送模型；

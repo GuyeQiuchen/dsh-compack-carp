@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-jiyu",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "type": "module",
   "description": "No model calls, cheaper than model-based compaction, three-band retention that keeps the transition smooth; folded text stays searchable (jiyu_search), pageable (jiyu_recall) and listable (jiyu_blocks).",
   "keywords": [
@@ -66,7 +66,7 @@
   "homepage": "https://github.com/GuyeQiuchen/dsh-fish-jiyu#readme",
   "engines": {
     "node": ">=20.11",
-    "dsh": "^0.2.2-rc.1"
+    "dsh": "^0.3.0-rc.1"
   },
   "scripts": {
     "test": "node scripts/test.mjs",
@@ -81,9 +81,9 @@
     "registry": "https://registry.npmjs.org"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-compaction": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "^3.19.0"
+    "@deepseek-ai/dsh-compaction": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-util-values": "^0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "^3.20.0"
   }
 }
