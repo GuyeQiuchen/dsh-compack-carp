@@ -313,3 +313,23 @@ test('legacy 策略：近段距离很近时，原档 2 的继承块仍留关键�
   assert.ok(lines.some((line) => line.includes('词：阈值')), lines.join('\n'))
   assert.ok(!lines.some((line) => line.startsWith('『用户』') && line.includes('（无）')), ' carried=2 不许回档')
 })
+
+test('event 策略：carried=0 的原文块可以继续留在近段', () => {
+  const blocks = [
+    { startSeq: 1, endSeq: 3, time: '', title: '旧问题', opening: '旧回答', replySeq: 2, ending: '旧回答', text: '旧正文', carried: 0 },
+    { startSeq: 10, endSeq: 12, time: '', title: '新问题', opening: '新回答', replySeq: 11, ending: '新回答', text: '新正文' },
+  ]
+  const entries = [
+    { seq: 1, kind: 'user', text: '旧问题原文' },
+    { seq: 2, kind: 'assistant', text: '旧回答原文' },
+    { seq: 10, kind: 'user', text: '新问题原文' },
+    { seq: 11, kind: 'assistant', text: '新回答原文' },
+  ]
+  const out = projectRegion({
+    entries, blocks, targetTokens: 10000, estimate: (text) => Math.ceil(String(text ?? '').length / 1.7),
+    strategy: 'event', nearShare: 0.79, midShare: 0.15, keywordShare: 0.05,
+  })
+  const lines = out.entries.map((entry) => String(entry.text))
+  assert.ok(lines.includes('旧问题原文'), lines.join('\n'))
+  assert.ok(lines.includes('旧回答原文'), lines.join('\n'))
+})

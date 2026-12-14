@@ -144,18 +144,18 @@ dsh plugin --profile web add dsh-fish-jiyu
 
 ## 变更
 
-**1.5.4（2026-12-14）**
+**1.5.5（2026-12-14）**
 
-- 不再限制宿主版本：`engines.dsh` 与三个 `@deepseek-ai/dsh-*` peer 从 `^0.3.0-rc.1` 改成 `*`，
-  0.2.x 与 0.3.x 客户端都能装。`schemastery` 仍是 `^3.20.0`。
-- 细节见 [docs/CHANGES-1.5.4.md](docs/CHANGES-1.5.4.md)。
+- `event` 检查点带上上一轮近段原文的 seq 范围，下一轮重建后继续参与分档；切回 `legacy` 也不丢。
+- 修掉旧检查点解析误判、`nearRawBlocks` 误计、`event` 卡片保护、摘要多调模型、重复编译和报告漏算。
+- 细节见 [docs/CHANGES-1.5.5.md](docs/CHANGES-1.5.5.md)。
 
-历史变更（1.5.3 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
+历史变更（1.5.4 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
 
 ## 开发与测试
 
 ```sh
-npm test                     # 全量：38 个测试文件、391 个用例
+npm test                     # 全量：44 个测试文件、401 个用例
 node --test test/linear.test.mjs        # 单个文件
 node --test --test-name-pattern="事实行" test/*.test.mjs   # 按用例名筛
 ```

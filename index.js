@@ -230,25 +230,6 @@ function collectToolDigests(prepared) {
   return { byCall, byResult }
 }
 
-/**
- * 近段的工具行补一句结果：只补失败的那种（成功与否正文里通常说了），
- * 这样「当时为什么没成」不用再翻日志也能看见。
- * @param entries - 编译出来的条目。
- * @param byResult - 结果 seq → `{ digest, error }`。
- * @returns 新条目数组。
- */
-function enrichNearEntries(entries, byResult) {
-  if (byResult.size === 0) return entries
-  return entries.map((entry) => {
-    if (entry.kind !== 'tool') return entry
-    const match = /->\s*result\s+(\d+)/.exec(String(entry.text ?? ''))
-    if (match === null) return entry
-    const info = byResult.get(Number(match[1]))
-    if (info === undefined || !info.error) return entry
-    return { ...entry, text: `${entry.text} · 结果 ${info.digest}` }
-  })
-}
-
 function collectNodes(prepared, digests = new Map(), unknown = null) {
   const out = []
   for (const seq of prepared.shadowedSeqs) {
@@ -279,7 +260,22 @@ function collectNodes(prepared, digests = new Map(), unknown = null) {
       const card = body === '' ? '' : extractCard(body)
       // cardSource 让 assignBlocks 知道"这张卡是真的"；统计卡数只认这些，
       // 免得工具输出里打印的卡片字样（测试 fixture）被当成活卡挤掉预留（2026-12-09 首压实测）。
-      out.push({ seq: Number(seq), role: 'other', text: card, time: event?.time, cardSource: 'checkpoint', carryText: body, carryOnly: card === '' })
+      out.push({
+        seq: Number(seq),
+        role: 'other',
+        text: card,
+        time: event?.time,
+        cardSource: 'checkpoint',
+        carryText: body,
+        carryOnly: card === '',
+        // 新策略写进 source 的近段原文块范围；下一轮按范围从事件日志重建，不靠旧检查点正文。
+        carryRawBlocks: Array.isArray(source?.jiyuRawBlocks) ? source.jiyuRawBlocks : [],
+        // 新策略写进 source 的生成行（事实/关键词）。有这份就只解析它，不再扫正文，
+        // 避免把近段原文里引用的块行样例当成可继承块（2026-12-14 修）。
+        carryLines: Array.isArray(source?.jiyuCarriedLines)
+          ? source.jiyuCarriedLines.filter((line) => typeof line === 'string')
+          : null,
+      })
       continue
     }
     const isAssistant = type.includes('assistant')
@@ -428,6 +424,101 @@ function collectCompileNodes(prepared) {
     out.push({ seq: Number(seq), message, sourceKind: String(event?.data?.source?.kind ?? ''), turn: Number(event?.data?.turn ?? 0) })
   }
   return out
+}
+
+/**
+ * 检查点 source 里记的原文块范围：去重、校验、按 seq 排好。
+ * @param values - `[{ start, end }]`。
+ * @returns 规范化后的范围。
+ */
+function normalizeRawRanges(values) {
+  const out = []
+  const seen = new Set()
+  for (const value of Array.isArray(values) ? values : []) {
+    const start = Number(value?.start)
+    const end = Number(value?.end)
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start) continue
+    const key = `${start}-${end}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ start, end })
+  }
+  return out.sort((a, b) => a.start - b.start)
+}
+
+/**
+ * 把投影结果里仍留在近段的原文块收成 seq 范围，写进检查点 source。
+ * @param strategy - 当前策略。
+ * @param projectedFinal - 投影结果。
+ * @returns `[{ start, end }]`，legacy 为空。
+ */
+export function checkpointRawBlocks(strategy, projectedFinal) {
+  if (strategy !== 'event') return []
+  const ranges = Array.isArray(projectedFinal?.stats?.nearRawBlocks) ? projectedFinal.stats.nearRawBlocks : []
+  return ranges
+    .map((range) => ({ start: Number(range?.start), end: Number(range?.end) }))
+    .filter((block) => Number.isFinite(block.start) && Number.isFinite(block.end) && block.end >= block.start)
+    .sort((a, b) => a.start - b.start)
+}
+
+/**
+ * 从条目里找工具调用引用的结果 seq，用来给 `dropToolResultEntries` 记账。
+ * @param entries - 编译条目。
+ * @returns seq 集合。
+ */
+function referencedResultSeqs(entries) {
+  const out = new Set()
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const hit = /->\s*result\s+(\d+)/.exec(String(entry?.text ?? ''))
+    if (hit !== null) out.add(Number(hit[1]))
+  }
+  return out
+}
+
+/**
+ * 新策略上一轮留在近段的原文块：按 source 里的 seq 范围从事件日志重建。
+ *
+ * 不复制旧检查点正文——正文里同时有事实行、关键词行、卡片和账本，整条继承会把
+ * 已经降档的内容重新带回近段。这里只取原事件，按原来的编译/过滤规则重编，再以
+ * `carried: 0` 的原文块身份接回 FIFO。
+ *
+ * @param prepared - 当前已计价快照（只借 session）。
+ * @param ranges - 上一轮检查点写的原文块范围。
+ * @param options - `{ budget, cap, config, compileNodes, placeholder }`。
+ * @returns `{ blocks, entries }`。
+ */
+export function collectCarriedRaw(prepared, ranges, options) {
+  const { budget, cap, config, compileNodes, placeholder } = options
+  const blockList = []
+  const entryList = []
+  for (const range of normalizeRawRanges(ranges)) {
+    const seqs = []
+    for (let seq = range.start; seq <= range.end; seq += 1) seqs.push(seq)
+    if (seqs.length === 0) continue
+    const slicePrepared = { ...prepared, shadowedSeqs: seqs }
+    try {
+      const rawNodes = collectCompileNodes(slicePrepared)
+      const injected = new Set()
+      for (const node of rawNodes) {
+        if (INJECTED_SOURCE_KINDS.has(String(node.sourceKind ?? ''))) injected.add(Number(node.seq))
+      }
+      const digests = collectToolDigests(slicePrepared)
+      const collected = collectNodes(slicePrepared, digests.byCall).filter((node) => !injected.has(Number(node.seq)))
+      for (const block of assignBlocks(collected)) blockList.push({ ...block, carried: 0 })
+      const compiled = compileNodes(rawNodes, { ...config, maxTokens: cap }, budget)
+      const entries = Array.isArray(compiled?.entries)
+        ? compiled.entries.filter((entry) => !injected.has(Number(entry?.seq)))
+        : []
+      const filtered = dropToolResultEntries(entries, digests.byResult, referencedResultSeqs(entries), placeholder)
+      entryList.push(...filtered.entries)
+    } catch {
+      // source 里的范围可能对应已被清掉的旧事件；跳过这一段，别让压缩本身失败。
+    }
+  }
+  return {
+    blocks: blockList.sort((a, b) => a.startSeq - b.startSeq),
+    entries: entryList,
+  }
 }
 
 /**
@@ -657,14 +748,22 @@ export class FishLinearEngine extends DefaultEngine {
    * @returns 检查点条目、统计、后端来源。
    */
   async compile(prepared, agent, signal) {
-    const base = await super.compile(prepared, agent, signal)
-    const result = { ...base, provider: PROVIDER, model: MODEL }
+    // 成功路径不再先跑一遍基类全量编译：它的 entries 用不上，只为了 baseTokens 和回退。
+    // 需要回退（投影失败/确实没压小）时才补跑，别每次压缩都多编一遍（2026-12-14 修）。
+    let base = null
+    const getBase = async () => {
+      if (base === null) base = await super.compile(prepared, agent, signal)
+      return base
+    }
+    const result = { provider: PROVIDER, model: MODEL }
     // 2026-11-27：删掉 `typeof compileNodes !== 'function'` 的跳过分支——render.js 是
     // 静态 `export function compileNodes`，这条永远是 false，留着只会让「跳过压缩」
     // 看起来像一种可能的运行状态（审查 A10）。
     const compileNodes = COMPILER.compileNodes
     try {
       signal?.throwIfAborted()
+      // 两套策略只在压缩这一刻读一次；后面重建近段原文、摘要和投影都要用。
+      const strategy = this.config?.strategy === 'event' ? 'event' : 'legacy'
       const cap = resolveCap(this, prepared)
       const digests = collectToolDigests(prepared)
       const nodes = collectCompileNodes(prepared)
@@ -686,11 +785,23 @@ export class FishLinearEngine extends DefaultEngine {
       // 未知块类型单独记账：白名单把这些块挡在上下文外，但必须让它可见。
       const unknownTypes = new Map()
       const collected = collectNodes(prepared, digests.byCall, unknownTypes).filter((node) => !injectedSeqs.has(Number(node.seq)))
+      // 上一份检查点若带 event 近段范围，按范围重建原文块；只认最新那份检查点，
+      // 免得更早的检查点元数据把同一段原文再带一遍。
+      const latestCheckpoint = collected
+        .filter((node) => node.cardSource === 'checkpoint')
+        .reduce((best, node) => (best === null || Number(node.seq) > Number(best.seq) ? node : best), null)
+      // 切回 legacy 也照样读：source 里的近段原文范围是上一轮 event 留下的，
+      // 不该因为本轮换了策略就把上一轮还在近段的原文整段丢掉（2026-12-14 修）。
+      const rawRanges = normalizeRawRanges(latestCheckpoint?.carryRawBlocks)
       let blocks = assignBlocks(collected)
       // 逐级退（2026-12-11 主人定）：把上一份检查点里的块行按原档位接在最前面。
       // 它们只在预算允许时活下来，降到头就出局——总量仍由三段份额卡住，不会雪球。
       const carried = collected
-        .flatMap((node) => (typeof node.carryText === 'string' ? parseCarriedBlocks(node.carryText) : []))
+        .flatMap((node) => {
+          if (Array.isArray(node.carryLines)) return parseCarriedBlocks(node.carryLines.join('\n\n'))
+          if (typeof node.carryText !== 'string') return []
+          return parseCarriedBlocks(node.carryText, { rawRanges: normalizeRawRanges(node.carryRawBlocks) })
+        })
         .filter((block) => block.startSeq < Number(blocks[0]?.startSeq ?? Infinity))
         .sort((a, b) => a.startSeq - b.startSeq)
       for (const block of carried) blocks.unshift(block)
@@ -705,8 +816,23 @@ export class FishLinearEngine extends DefaultEngine {
         toolResultExcerptTokens: Number(this.config?.toolResultExcerptTokens ?? 0),
       }
       const generous = compileNodes(nodes, { ...this.config, maxTokens: cap }, budget)
-      const baseTokens = Number(base?.stats?.tokens ?? 0)
+      // 上一轮近段原文按 source 里的范围重建；块和条目都按 carried=0 接回，继续走 FIFO。
+      const carriedRaw = rawRanges.length > 0
+        ? collectCarriedRaw(prepared, rawRanges, {
+          budget,
+          cap,
+          config: this.config,
+          compileNodes,
+          placeholder: this.toolPruneConfig?.placeholder ?? CUT_PLACEHOLDER,
+        })
+        : { blocks: [], entries: [] }
+      if (carriedRaw.blocks.length > 0) {
+        blocks = [...blocks, ...carriedRaw.blocks].sort((a, b) => Number(a.startSeq) - Number(b.startSeq))
+      }
       const generousTokens = Number(generous?.stats?.tokens ?? 0)
+      // 正常路径没有基类编译结果；基线用放宽编译的 token（同配置下两者一致，
+      // 只有基类被 cap 裁过时才会更小）。需要真正返回基类时再 getBase()。
+      const baseTokens = generousTokens
       // target = 这次压缩想压到多少个 token（投影的预算上限）。
       //
       // 基准用「上限 × 阈值」，不是「窗口 × 阈值」——这两个数不同源，别混：
@@ -746,32 +872,80 @@ export class FishLinearEngine extends DefaultEngine {
       let willGenerateCardFinal = initialCardBudget.canGenerate
       let reserveTokens = initialCardBudget.reserve
       let effectiveTarget = Math.max(1024, targetTokens - reserveTokens)
-      // 两套策略只在压缩这一刻读一次；摘要那段要用它，所以声明放最前。
-      const strategy = this.config?.strategy === 'event' ? 'event' : 'legacy'
+      // 2026-12-10（主人定）：成功的工具结果不再进近段——它只是"当时看到的输出"，
+      // 我做了什么已经写在话里；失败由 dropToolResultEntries 留一行 compactFailure。
+      // 结果原文都在会话日志里，按 seq 可取回，所以这不是丢数据，只是不重复背一遍。
+      const referencedResults = new Set()
+      for (const entry of keptEntries(generous.entries)) {
+        const hit = /->\s*result\s+(\d+)/.exec(String(entry?.text ?? ''))
+        if (hit !== null) referencedResults.add(Number(hit[1]))
+      }
+      // 2026-12-11（主人定）：小切管"回合内给上下文看的那一行"，投影管"检查点里留什么"。
+      // 两件事分开：工具结果、快照、『已切』汇总行、占位行，一律不进检查点。
+      const filtered = dropToolResultEntries(
+        keptEntries(generous.entries),
+        digests.byResult,
+        referencedResults,
+        this.toolPruneConfig?.placeholder ?? CUT_PLACEHOLDER,
+      )
+      const resultFilter = filtered.stats
+      // 调用行已在 filter 中全部移除。
+      const currentEntrySeqs = new Set(filtered.entries.map((entry) => Number(entry?.seq)))
+      const carriedRawEntries = carriedRaw.entries.filter((entry) => !currentEntrySeqs.has(Number(entry?.seq)))
+      const projectionEntries = [...filtered.entries, ...carriedRawEntries]
       // —— 块摘要（可选，默认 off）：让模型把每块压成一句，事件行与检索索引都用它。
-      // 放在投影之前是因为投影要用它算事件行长度；失败就退回原拼接，不阻断压缩。
+      // 先估一遍近段，只把预计会掉出近段的新块送去摘要；留在近段的块不调模型，
+      // 否则摘要不进检查点正文，下一轮重建也带不走（2026-12-14 修）。
       // 五合一（2026-12-11 主人定）：连续 5 个回合并成一条事实，交给模型写一句。
-      // 规则合并（共享词 ≥50%）不再做——规则判不准，宁可让模型判，判不了就退回一行一条。
       const groupSize = Number(normalizeSummaryConfig(this.config?.blockSummary ?? {}).groupBlocks ?? 5)
-      // 继承块已经被压成行，不再参与合并；只并本轮的新块，按 seq 连续切。
       const carriedBlocks = blocks.filter((block) => block.carried !== undefined)
       const freshBlocks = blocks.filter((block) => block.carried === undefined)
-      blocks = [...carriedBlocks, ...groupBlocksForFacts(freshBlocks, groupSize)]
-
-      // 摘要用哪个模型：没单独配就跟 H 卡片同一对（面板上「长记忆优先（用模型）」只给一个开关）。
       const summaryTarget = resolveModelTarget(this.config?.blockSummary ?? {}, this.config?.handoff ?? {})
       const summaryConfig = {
         ...normalizeSummaryConfig(this.config?.blockSummary ?? {}),
         ...summaryTarget,
       }
-      let summaryInfo = { status: 'skipped', reason: 'off' }
+      let summaryInfo = { status: 'skipped', reason: 'off', grouped: false }
       let blockSummaries = new Map()
-      // 2026-12-12（主人定）：只给"本轮从原文掉下来的块"摘要。
-      // 继承块已经过了"原文→事实"这一步，再送模型就是把上一轮的摘要当原料重写一遍
-      // （摘要的摘要），措辞会逐轮漂，还白花一次调用。它的事实行由 eventBody 里的
-      // carriedSourceLine 逐字节沿用，不需要模型。
-      const summaryInput = blocks.filter((block) => block.carried === undefined && block.checkpointCard !== true)
+      let summaryInput = []
+      let summaryCoverage = 0
+      let shares = eventShares(false, this.config ?? {})
+      let previewShares = null
+      let previewNearStarts = new Set()
       if (summaryConfig.mode === 'on' && strategy === 'event') {
+        previewShares = eventShares(true, this.config ?? {})
+        // 只做一次投影估算（不调模型），拿到预计近段原文块。
+        const preview = projectRegion({
+          entries: projectionEntries,
+          blocks,
+          targetTokens,
+          handoffReserve: reserveTokens,
+          estimate: estimateTokens,
+          nearBlocks: DEFAULT_NEAR_BLOCKS,
+          midMax: DEFAULT_MID_MAX,
+          farWords: DEFAULT_FAR_WORDS,
+          farShare: Number(this.config?.farShare ?? DEFAULT_FAR_SHARE),
+          factCap: Number(this.config?.factCap ?? DEFAULT_FACT_CAP),
+          keywordCap: Number(this.config?.keywordCap ?? DEFAULT_KEYWORD_CAP),
+          strategy,
+          summaries: new Map(),
+          mergeKeys: null,
+          mergedSummaries: new Map(),
+          nearShare: previewShares.near,
+          midShare: previewShares.mid,
+          keywordShare: previewShares.keyword,
+        })
+        previewNearStarts = new Set((preview.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
+        const nearFreshBlocks = []
+        const candidates = []
+        for (const block of freshBlocks) {
+          if (previewNearStarts.has(Number(block.startSeq))) nearFreshBlocks.push(block)
+          else candidates.push(block)
+        }
+        const groupedCandidates = groupBlocksForFacts(candidates, groupSize)
+        blocks = [...carriedBlocks, ...groupedCandidates, ...nearFreshBlocks]
+        // 独立检查点卡片块不送模型；继承块本来就不在这里。
+        summaryInput = groupedCandidates.filter((block) => block.checkpointCard !== true)
         try {
           const llmForSummary = typeof this.ctx?.get === 'function' ? this.ctx.get('llm') : undefined
           const out = await summarizeBlocks({ blocks: summaryInput, config: summaryConfig, llm: llmForSummary, signal })
@@ -782,45 +956,65 @@ export class FishLinearEngine extends DefaultEngine {
             batches: out.batches ?? 0,
             written: out.written ?? 0,
             elapsedMs: out.elapsedMs ?? 0,
+            grouped: true,
           }
         } catch (error) {
-          summaryInfo = { status: 'error', reason: String(error?.message ?? error).slice(0, 120) }
+          summaryInfo = { status: 'error', reason: String(error?.message ?? error).slice(0, 120), grouped: true }
         }
+        // 摘要挂到块上：分档、关键词提取、关键词行渲染都靠 block.summary 判断。
+        for (const block of blocks) {
+          const key = `${Number(block.startSeq)}-${Number(block.endSeq) - 1}`
+          const said = blockSummaries.get(key)
+          if (typeof said === 'string' && said !== '') block.summary = said
+        }
+        // 没拿到摘要的组拆回一回合一条；整批失败则全部回到原始 fresh 块。
+        if (blockSummaries.size === 0) {
+          blocks = [...carriedBlocks, ...freshBlocks]
+          summaryInfo = { ...summaryInfo, grouped: false }
+        } else {
+          blocks = blocks.flatMap((block) => {
+            if (block.grouped === undefined || block.summary !== undefined) return [block]
+            return Array.isArray(block.members) && block.members.length > 0 ? block.members : [block]
+          })
+        }
+        summaryCoverage = summaryInput.length === 0 ? 0 : blockSummaries.size / summaryInput.length
+        shares = eventShares(summaryCoverage >= 0.5, this.config ?? {})
       }
-      // 摘要挂到块上：分档、关键词提取、关键词行渲染都靠 block.summary 判断。
-      // 传 map 只给事件行用；块上带一份，才不会两处口径不同。
-      for (const block of blocks) {
-        const key = `${Number(block.startSeq)}-${Number(block.endSeq) - 1}`
-        const said = blockSummaries.get(key)
-        if (typeof said === 'string' && said !== '') block.summary = said
-      }
-      // 五种子模式按「有没有摘要」分（2026-12-11 主人定）：
-      //   没模型/全失败   一回合一条（五合一只有模型撑得住，规则版会瞎掉中间四回合）
-      //   部分成功        拿到摘要的组照旧五合一，没摘要的组拆回一回合一条
-      if (blockSummaries.size === 0) {
-        blocks = [...carriedBlocks, ...freshBlocks]
-        summaryInfo = { ...summaryInfo, grouped: false }
-      } else {
-        blocks = blocks.flatMap((block) => {
-          if (block.grouped === undefined || block.summary !== undefined) return [block]
-          return Array.isArray(block.members) && block.members.length > 0 ? block.members : [block]
-        })
-      }
-      // 只有真拿到摘要时才用 69/20/10；模型失败/一块没写出来就退回 79/15/5，
-      // 免得"以为摘要更可信"却少留了原文、事件行还是老拼接。
-      // 覆盖率门槛（审计 F11）：只成功 1 块也切 69/20/10，等于"以为摘要更可信却少留了原文"。
-      // 半数以上的块有摘要才认，否则维持 79/15/5（摘要照样用在它覆盖的块上）。
-      // 覆盖率只算"本轮需要摘要的块"（继承块不进模型，不能计入分母，否则虚高）。
-      const summaryCoverage = summaryInput.length === 0 ? 0 : blockSummaries.size / summaryInput.length
-      const shares = eventShares(summaryCoverage >= 0.5, this.config ?? {})
       // —— 事件合并（分层：摘要之后、降级之前）。只把"有摘要的事件行"丢给模型判同题，
       // 它说能并的才并；它说没有/调用失败，投影就照常降级。见 lib/event-merge.js。
       let mergeInfo = { status: 'skipped', reason: 'off' }
       let mergeKeys = null
       let mergedSummaries = new Map()
       if (strategy === 'event' && blockSummaries.size >= 2 && typeof this.ctx?.get === 'function') {
+        let mergeNearStarts = previewNearStarts
+        // 模型失败时份额会从 69/20/10 退回 79/15/5，近段变大；重新估一次，
+        // 别把已经回到近段的摘要再拿去合并（2026-12-14 修）。
+        if (previewShares !== null && Number(shares.near) !== Number(previewShares.near)) {
+          const nearPreview = projectRegion({
+            entries: projectionEntries,
+            blocks,
+            targetTokens,
+            handoffReserve: reserveTokens,
+            estimate: estimateTokens,
+            nearBlocks: DEFAULT_NEAR_BLOCKS,
+            midMax: DEFAULT_MID_MAX,
+            farWords: DEFAULT_FAR_WORDS,
+            farShare: Number(this.config?.farShare ?? DEFAULT_FAR_SHARE),
+            factCap: Number(this.config?.factCap ?? DEFAULT_FACT_CAP),
+            keywordCap: Number(this.config?.keywordCap ?? DEFAULT_KEYWORD_CAP),
+            strategy,
+            summaries: new Map(),
+            mergeKeys: null,
+            mergedSummaries: new Map(),
+            nearShare: shares.near,
+            midShare: shares.mid,
+            keywordShare: shares.keyword,
+          })
+          mergeNearStarts = new Set((nearPreview.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
+        }
         const lines = []
         for (const block of blocks) {
+          if (mergeNearStarts.has(Number(block.startSeq))) continue
           const from = Number(block.startSeq)
           const to = Number(block.endSeq) - 1
           const said = blockSummaries.get(`${from}-${to}`)
@@ -872,25 +1066,6 @@ export class FishLinearEngine extends DefaultEngine {
           }
         }
       }
-      // 2026-12-10（主人定）：成功的工具结果不再进近段——它只是"当时看到的输出"，
-      // 我做了什么已经写在话里；失败由 dropToolResultEntries 留一行 compactFailure。
-      // 结果原文都在会话日志里，按 seq 可取回，所以这不是丢数据，只是不重复背一遍。
-      const referencedResults = new Set()
-      for (const entry of keptEntries(generous.entries)) {
-        const hit = /->\s*result\s+(\d+)/.exec(String(entry?.text ?? ''))
-        if (hit !== null) referencedResults.add(Number(hit[1]))
-      }
-      // 2026-12-11（主人定）：小切管"回合内给上下文看的那一行"，投影管"检查点里留什么"。
-      // 两件事分开：工具结果、快照、『已切』汇总行、占位行，一律不进检查点。
-      const filtered = dropToolResultEntries(
-        keptEntries(generous.entries),
-        digests.byResult,
-        referencedResults,
-        this.toolPruneConfig?.placeholder ?? CUT_PLACEHOLDER,
-      )
-      const resultFilter = filtered.stats
-      // 调用行已在 filter 中全部移除，enrichNearEntries 不再有作用，省掉一次全量遍历。
-      const projectionEntries = filtered.entries
       const projectOnce = (reserve) => projectRegion({
         entries: projectionEntries,
         blocks,
@@ -954,15 +1129,26 @@ export class FishLinearEngine extends DefaultEngine {
       const maxSeq = nodes.reduce((m, node) => Math.max(m, Number(node?.seq ?? 0)), 0)
       const alertText = sessionAlert(maxSeq) + unknownAlert(unknownTypes)
       // 顺序：提醒先进，账本再进，所以账本永远在最前。
-      // 逐级退记账：继承块有几条、落成事实行/关键词行各几条、几条被界桩吃掉（2026-12-11）。
+      // 逐级退记账：继承块有几条、仍留原文几条、落成事实行/关键词行各几条、几条被界桩吃掉（2026-12-11）。
+      // 2026-12-14：继承块包括上一轮原文重建的 carried=0 块，不能只统计正文解析出的 1/2 块。
       const demotionStats = (() => {
-        if (carried.length === 0) return null
-        const out = { carried: carried.length, asFact: 0, asKeyword: 0, evicted: 0 }
+        const inheritedByStart = new Map()
+        for (const block of [...carried, ...carriedRaw.blocks]) {
+          const start = Number(block?.startSeq)
+          if (!Number.isFinite(start) || inheritedByStart.has(start)) continue
+          inheritedByStart.set(start, block)
+        }
+        const inherited = [...inheritedByStart.values()]
+        if (inherited.length === 0) return null
+        const out = { carried: inherited.length, asRaw: 0, asFact: 0, asKeyword: 0, evicted: 0 }
+        const nearRawStarts = new Set((projectedFinal.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
         const seen = new Set()
-        const carriedStarts = new Set(carried.map((block) => Number(block.startSeq)))
+        for (const block of inherited) {
+          if (nearRawStarts.has(Number(block.startSeq))) out.asRaw += 1
+        }
         for (const entry of projectedFinal.entries) {
           const span = blockSpanOf(entry?.text)
-          if (span === null || !carriedStarts.has(span.start)) continue
+          if (span === null || !inheritedByStart.has(span.start) || nearRawStarts.has(span.start)) continue
           const text = String(entry.text)
           seen.add(span.start)
           if (text.includes('词：')) out.asKeyword += 1
@@ -970,7 +1156,7 @@ export class FishLinearEngine extends DefaultEngine {
           else if (/^\[块 seq \d+(?:-\d+)?\] 原文按 seq 取回/.test(text.trim())) out.evicted += 1
           else out.asFact += 1
         }
-        out.evicted = carried.filter((block) => !seen.has(Number(block.startSeq))).length
+        out.evicted = inherited.filter((block) => !nearRawStarts.has(Number(block.startSeq)) && !seen.has(Number(block.startSeq))).length
         return out
       })()
       const withAlert = prependEntry(projectedFinal.entries, alertText, maxSeq, 'alert')
@@ -1033,9 +1219,15 @@ export class FishLinearEngine extends DefaultEngine {
         }
       }
       const after = projectedFinal.stats.tokens + ledgerTokens + alertTokens + (handoffConfig.mode === 'on' ? handoffTokens : 0)
-      // 压不掉还不如不压：交给父类结果，别硬投影出一个更大的检查点。
+      // 压不掉还不如不压：只有真的接近基线时才补跑基类，交回它的原样结果。
       if (baseTokens > 0 && after >= baseTokens * 0.98) {
-        return { ...result, linear: { skipped: 'not-smaller', baseTokens, generousTokens, after } }
+        const fallback = await getBase()
+        return {
+          ...fallback,
+          provider: PROVIDER,
+          model: MODEL,
+          linear: { skipped: 'not-smaller', baseTokens: Number(fallback?.stats?.tokens ?? baseTokens), generousTokens, after },
+        }
       }
       // 留一份决策报告给 jiyu_inspect 读：每块落在哪一档、为什么。
       // 顺带记下这次盖住的 seq 范围，被折掉的原文按区间回原始日志取。
@@ -1089,11 +1281,16 @@ export class FishLinearEngine extends DefaultEngine {
       // 放在报告之后：报告失败也不影响压缩，索引失败更不该影响。
       // 索引按"真发出去的行"建：合并后的行区间就是索引区间，取回才不会只拿到一半。
       saveBlockIndex(buildIndexFromEntries(projectedFinal.entries, blocks), sessionIdOf(prepared))
+      // 新策略的近段原文块：把 seq 范围随检查点写进 source，下一轮按范围把原文块接回来。
+      // 只存范围，不复制正文；正文下一轮从会话日志的原始事件重建。
+      const rawBlocks = checkpointRawBlocks(strategy, projectedFinal)
       return {
         ...result,
+        rawBlocks,
+        carriedLines: Array.isArray(projectedFinal.carriedLines) ? projectedFinal.carriedLines : [],
         entries: entriesFinal,
         capped: after > cap,
-        stats: { ...base.stats, ...generous.stats, tokens: after, entries: entries.length },
+        stats: { ...generous.stats, tokens: after, entries: entries.length },
         linear: {
           strategy,
           cardsLive,
@@ -1136,7 +1333,13 @@ export class FishLinearEngine extends DefaultEngine {
       } catch {
         /* 写不进去也不能挂 */
       }
-      return result
+      try {
+        const fallback = await getBase()
+        return { ...fallback, provider: PROVIDER, model: MODEL }
+      } catch {
+        // 基类也失败（比如压缩已被取消）时，保留最初的投影错误，别把它盖掉。
+        throw error
+      }
     }
   }
 }
@@ -1148,7 +1351,6 @@ export {
   buildIndexLine,
   collectNodes,
   collectToolDigests,
-  enrichNearEntries,
   eventAt,
   estimateTokens,
   collectCompileNodes,

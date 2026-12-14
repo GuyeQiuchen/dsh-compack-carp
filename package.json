@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-jiyu",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "type": "module",
   "description": "No model calls, cheaper than model-based compaction, three-band retention that keeps the transition smooth; folded text stays searchable (jiyu_search), pageable (jiyu_recall) and listable (jiyu_blocks).",
   "keywords": [

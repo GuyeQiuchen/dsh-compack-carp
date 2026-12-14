@@ -400,3 +400,35 @@ test('注入类来源整条过滤：运行时上下文/快照/技能目录不算
     assert.equal(isInjectedSourceKind(kind), false, `${kind} 不许过滤`)
   }
 })
+
+test('event：age=0 的新卡片块不留在近段，卡片正文要进上下文', () => {
+  const card = '[HANDOFF v1 age=0 from=seq 1-4]\n主人：「旧事」\n  ↳ 我：「旧答」'
+  const nodes = [
+    { seq: 5, role: 'other', text: card, cardSource: 'checkpoint', time: '' },
+    { seq: 10, role: 'user', text: '新问题', time: '' },
+    { seq: 11, role: 'assistant', text: '新回答', time: '' },
+  ]
+  const out = projectRegion({
+    entries: [
+      { seq: 5, kind: 'checkpoint', text: '旧检查点正文，应该折成指针' },
+      { seq: 10, kind: 'user', text: '[user]\n新问题' },
+      { seq: 11, kind: 'assistant', text: '[assistant]\n新回答' },
+    ],
+    blocks: assignBlocks(nodes),
+    targetTokens: 10000,
+    estimate: (t) => Math.ceil(Array.from(String(t ?? '')).length / 2),
+    nearBlocks: 10,
+    farWords: 6,
+    farShare: 0.15,
+    factCap: 60,
+    keywordCap: 24,
+    strategy: 'event',
+    nearShare: 0.79,
+    midShare: 0.15,
+    keywordShare: 0.05,
+  })
+  const lines = out.entries.map((entry) => String(entry.text))
+  assert.ok(lines.some((line) => line.includes('新问题')), '新对话还在近段')
+  assert.ok(lines.some((line) => line.includes('[HANDOFF v1 age=1')), '新卡要降成事实行并带出正文')
+  assert.ok(!lines.some((line) => line.includes('旧检查点正文')), '卡片块不能只留检查点指针')
+})
