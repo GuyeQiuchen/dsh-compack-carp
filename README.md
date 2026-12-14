@@ -144,14 +144,13 @@ dsh plugin --profile web add dsh-fish-jiyu
 
 ## 变更
 
-**1.5.3（2026-12-13）**
+**1.5.4（2026-12-14）**
 
-- 默认关掉宿主自带的工具结果裁剪（`dsh-compaction-tool-result-pruner`）。它和小切做同一件事，
-  但挑较早的结果下刀，一次改写就让后面整段缓存作废；两个同时开着时下一条请求会从最早的
-  刀口重读。想用宿主那个就把 `cordis.patch.yml` 里那两行删掉。
-- 细节见 [docs/CHANGES-1.5.3.md](docs/CHANGES-1.5.3.md)。
+- 不再限制宿主版本：`engines.dsh` 与三个 `@deepseek-ai/dsh-*` peer 从 `^0.3.0-rc.1` 改成 `*`，
+  0.2.x 与 0.3.x 客户端都能装。`schemastery` 仍是 `^3.20.0`。
+- 细节见 [docs/CHANGES-1.5.4.md](docs/CHANGES-1.5.4.md)。
 
-历史变更（1.5.2 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
+历史变更（1.5.3 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
 
 ## 开发与测试
 
