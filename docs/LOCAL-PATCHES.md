@@ -90,6 +90,6 @@ if ($raw -match '[\u4e00-\u9fa5]') { '有中文 —— 必须加 BOM 或改成�
 7. 跑全部测试：`test` 目录下每个 `.mjs`，`integration-constraints.mjs` 会因作者路径失败，可忽略
 8. 跑 `install.ps1` 同步到 profile
 9. **重启**，然后看三样：
-   - `node_modules\dsh-fish-jiyu\loaded.txt` 时间戳晚于进程启动时间
+   - `node_modules\dsh-compack-carp\loaded.txt` 时间戳晚于进程启动时间
    - `~\.dsh\fish-jiyu\load-error.txt` 没有新内容
    - `~\.dsh\fish-jiyu\last-report.json` 有新记录

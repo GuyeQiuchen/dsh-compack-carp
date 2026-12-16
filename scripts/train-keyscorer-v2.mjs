@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { segmentChinese, chineseKeywords } from '/root/.dsh/profiles/web/local-packages/dsh-fish-jiyu/lib/segment.js'
-import { ranks } from '/root/.dsh/profiles/web/local-packages/dsh-fish-jiyu/scripts/keyscore-features.mjs'
+import { segmentChinese, chineseKeywords } from '/root/.dsh/profiles/web/local-packages/dsh-compack-carp/lib/segment.js'
+import { ranks } from '/root/.dsh/profiles/web/local-packages/dsh-compack-carp/scripts/keyscore-features.mjs'
 const rankTable = ranks()
 const rows = readFileSync('/tmp/keyword-dataset.jsonl', 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
 const H = 3

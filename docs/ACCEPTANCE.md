@@ -6,7 +6,7 @@
 ## 一、你要验的（按这个顺序）
 
 - [ ] **1. 重启加载**
-  看：插件列表里版本是 0.4.34；`/root/.dsh/profiles/web/node_modules/dsh-fish-jiyu/loaded.txt` 时间变新；
+  看：插件列表里版本是 0.4.34；`/root/.dsh/profiles/web/node_modules/dsh-compack-carp/loaded.txt` 时间变新；
   `/root/.dsh/fish-jiyu/load-error.txt` 没有新增。
 - [ ] **2. 等到第一次真实压缩**（阈值 0.35，自然触发，不调阈值）
   看：`jiyu_blocks` 能列出块；报告 `last-report.json` 时间变新。

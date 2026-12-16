@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键安装 dsh-fish-jiyu（鲫鱼）。
+# 一键安装 dsh-compack-carp。
 #
 # 真正的活都在 scripts/setup.mjs 里：它按「做 → 验 → 失败回滚」的顺序走，
 # 任何一步不对都会把 package.json / cordis.patch.yml 还原，不留半装状态。

@@ -19,7 +19,7 @@ import {
 // 一、结构：档位与理由映射成人话，比例算对
 const report = makeReport({
   at: '2026-11-18T12:00:00.000Z',
-  provider: 'dsh-fish-jiyu',
+  provider: 'dsh-compack-carp',
   cap: 65536,
   target: 32768,
   before: 100000,

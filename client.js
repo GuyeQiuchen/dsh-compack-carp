@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-fish-jiyu',
+  id: 'dsh-compack-carp',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -40,8 +40,8 @@ window.__ModuleLoader__.load({
         },
       },
       h('iframe', {
-        title: '鲫鱼调参',
-        src: '/dsh-fish-jiyu/settings.html',
+        title: 'dsh-compack-carp 调参',
+        src: '/dsh-compack-carp/settings.html',
         style: {
           display: 'block',
           width: '100%',
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
           name: 'sidebar.panellist',
           id: PANEL_ID,
           order: 22,
-          label: '鲫鱼',
+          label: 'dsh-compack-carp',
         }, JiyuGlyph))
         // 点图标后主区显示的内容：槽名 main，key 与上面的 id 相同。
         ctx.slots.inject('main', () => ctx.slots.register({

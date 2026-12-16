@@ -6,7 +6,7 @@ import path from 'node:path'
 
 const FIXTURE = `# test profile
 - id: compaction-jiyu
-  name: 'dsh-fish-jiyu/engine'
+  name: 'dsh-compack-carp/engine'
   config:
     # 触发线
     thresholdRatio: 0.35
@@ -131,7 +131,7 @@ test('引擎仍接受 shadow（测试用），但默认是 off/on 两档之一',
   assert.equal(resolveConfig({}).handoff.mode, 'off')
 })
 
-test('客户端只注册侧栏一格「鲫鱼」，会话标签栏不再有压缩格', async () => {
+test('客户端只注册侧栏一格「dsh-compack-carp」，会话标签栏不再有压缩格', async () => {
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   // 2026-12-10（主人定，照溯）：面板挂侧栏 sidebar.panellist，内容挂 main 槽（key 与 id 相同）。
@@ -147,7 +147,7 @@ test('entry 名必须是裸包名，否则客户端永远不加载', async () =>
   const { readFileSync } = await import('node:fs')
   const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const block = patch.slice(patch.indexOf('- id: jiyu-view'))
-  assert.match(block, /name: 'dsh-fish-jiyu'\n/, 'jiyu-view 的 name 必须是 dsh-fish-jiyu')
+  assert.match(block, /name: 'dsh-compack-carp'\n/, 'jiyu-view 的 name 必须是 dsh-compack-carp')
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(pkg.exports['.'], './view.js', 'exports["."] 必须指向宿主半 view.js')
   assert.equal(pkg.dsh.client.platform, 'web')

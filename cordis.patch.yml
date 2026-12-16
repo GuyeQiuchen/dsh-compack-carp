@@ -1,4 +1,4 @@
-# dsh-fish-jiyu —— 线性投影压缩引擎
+# dsh-compack-carp —— 线性投影压缩引擎
 #
 # 引擎和编译器都在本包（lib/engine/、lib/compiler/，内核最初搬自 dsh-compaction-vcc，
 # MIT，已由本包接管）。同一个 ctx.compaction 只能有一个实现，所以别的实现要先腾开。
@@ -18,7 +18,7 @@
   disabled: true
 - insert:
   - id: compaction-jiyu
-    name: 'dsh-fish-jiyu/engine'
+    name: 'dsh-compack-carp/engine'
     config:
       # 2026-12-01：小切验证后，默认触发线从 0.35 调到 0.5。
       # 0.5 是包自带默认；这里显式写一遍，和默认保持一致。
@@ -55,13 +55,13 @@
   # 插件注入 tools，塞进引擎类里拿不到。删掉这一行 = 没有 jiyu_hold，
   # 引擎那半的暂缓判断仍能工作，只是没人能调。
   - id: jiyu-hold
-    name: 'dsh-fish-jiyu/tool'
+    name: 'dsh-compack-carp/tool'
   # 压缩决策页的宿主半：只读路由（inspect.html / report.json）与调参页
   # （settings.html / settings.json，写 profile 里的 compaction-jiyu 配置块）。
   # 删掉这一行 = 没有「压缩」那一格，也不再有调参页；引擎和工具都不受影响。
-  # 名字必须是裸包名（不是 'dsh-fish-jiyu/view'）：客户端的组合只认
+  # 名字必须是裸包名（不是 'dsh-compack-carp/view'）：客户端的组合只认
   # 「entry 名 = 精确包名」的条目，带子路径的名字 resolveMeta 直接返回 null，
   # client.js 就永远不会被加载（这就是 2026-11-21 记的"注册不生效"的真正原因）。
-  # 因此 exports["."] 指向 view.js（宿主半），引擎走 'dsh-fish-jiyu/engine' 子路径。
+  # 因此 exports["."] 指向 view.js（宿主半），引擎走 'dsh-compack-carp/engine' 子路径。
   - id: jiyu-view
-    name: 'dsh-fish-jiyu'
+    name: 'dsh-compack-carp'

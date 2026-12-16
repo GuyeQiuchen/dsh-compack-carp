@@ -71,7 +71,7 @@ export function apply(ctx) {
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
-      path: '/dsh-fish-jiyu/inspect.html',
+      path: '/dsh-compack-carp/inspect.html',
       handler: serve(path.join(HERE, 'inspect.html'), 'text/html; charset=utf-8'),
     }),
   )
@@ -79,14 +79,14 @@ export function apply(ctx) {
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
-      path: '/dsh-fish-jiyu/settings.html',
+      path: '/dsh-compack-carp/settings.html',
       handler: serve(path.join(HERE, 'settings.html'), 'text/html; charset=utf-8'),
     }),
   )
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
-      path: '/dsh-fish-jiyu/settings.json',
+      path: '/dsh-compack-carp/settings.json',
       handler: async (req, res) => {
         const json = (code, obj) => {
           const body = Buffer.from(JSON.stringify(obj), 'utf8')
@@ -112,7 +112,7 @@ export function apply(ctx) {
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
-      path: '/dsh-fish-jiyu/report.json',
+      path: '/dsh-compack-carp/report.json',
       handler: serve((req) => reportPath(sessionOf(req)), 'application/json; charset=utf-8'),
     }),
   )

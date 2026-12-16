@@ -1,6 +1,6 @@
 {
-  "name": "dsh-fish-jiyu",
-  "version": "1.5.5",
+  "name": "dsh-compack-carp",
+  "version": "1.5.6",
   "type": "module",
   "description": "No model calls, cheaper than model-based compaction, three-band retention that keeps the transition smooth; folded text stays searchable (jiyu_search), pageable (jiyu_recall) and listable (jiyu_blocks).",
   "keywords": [
@@ -61,9 +61,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GuyeQiuchen/dsh-fish-jiyu.git"
+    "url": "git+https://github.com/GuyeQiuchen/dsh-compack-carp.git"
   },
-  "homepage": "https://github.com/GuyeQiuchen/dsh-fish-jiyu#readme",
+  "homepage": "https://github.com/GuyeQiuchen/dsh-compack-carp#readme",
   "engines": {
     "node": ">=20.11",
     "dsh": "*"
@@ -74,7 +74,7 @@
   },
   "author": "GuyeQiuchen",
   "bugs": {
-    "url": "https://github.com/GuyeQiuchen/dsh-fish-jiyu/issues"
+    "url": "https://github.com/GuyeQiuchen/dsh-compack-carp/issues"
   },
   "publishConfig": {
     "access": "public",

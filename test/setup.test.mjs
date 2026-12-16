@@ -88,14 +88,14 @@ test('全新 profile：依赖、bundle、配置都到位，且 compaction-jiyu �
     const out = run(home)
     assert.match(out, /完成/)
     const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'))
-    assert.ok(pkg.dependencies['dsh-fish-jiyu'].startsWith('link:'))
-    assert.ok(pkg.dsh.profile.bundles.includes('dsh-fish-jiyu'))
+    assert.ok(pkg.dependencies['dsh-compack-carp'].startsWith('link:'))
+    assert.ok(pkg.dsh.profile.bundles.includes('dsh-compack-carp'))
     const patch = readFileSync(path.join(dir, 'cordis.patch.yml'), 'utf8')
     assert.match(patch, /- id: compaction-jiyu/, '不能删掉主人的配置行')
     assert.match(patch, /thresholdRatio: 0.35/)
     assert.match(patch, /- id: compaction-vcc\n  disabled: true/)
     assert.doesNotMatch(patch, /thresholdChars: 2000/, '旧剪裁阈值要撤掉')
-    assert.ok(existsSync(path.join(dir, 'node_modules', 'dsh-fish-jiyu', 'index.js')))
+    assert.ok(existsSync(path.join(dir, 'node_modules', 'dsh-compack-carp', 'index.js')))
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -121,7 +121,7 @@ test('--dry-run 不写盘', () => {
     const before = readFileSync(path.join(dir, 'package.json'), 'utf8')
     run(home, ['--dry-run'])
     assert.equal(readFileSync(path.join(dir, 'package.json'), 'utf8'), before)
-    assert.equal(existsSync(path.join(dir, 'node_modules', 'dsh-fish-jiyu')), false)
+    assert.equal(existsSync(path.join(dir, 'node_modules', 'dsh-compack-carp')), false)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -134,8 +134,8 @@ test('patch 结构坏了：不装、退出码非 0、文件还原', () => {
     assert.throws(() => run(home), (error) => error.status !== 0)
     assert.equal(readFileSync(path.join(dir, 'cordis.patch.yml'), 'utf8'), broken)
     const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'))
-    assert.equal(pkg.dependencies['dsh-fish-jiyu'], undefined, '失败时不该留下依赖')
-    assert.equal(existsSync(path.join(dir, 'node_modules', 'dsh-fish-jiyu')), false, '失败时不该留下半装的包')
+    assert.equal(pkg.dependencies['dsh-compack-carp'], undefined, '失败时不该留下依赖')
+    assert.equal(existsSync(path.join(dir, 'node_modules', 'dsh-compack-carp')), false, '失败时不该留下半装的包')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -145,7 +145,7 @@ test('--verify-only 能看出符号链接', (t) => {
   const { home, dir } = makeHome()
   try {
     run(home)
-    const target = path.join(dir, 'node_modules', 'dsh-fish-jiyu')
+    const target = path.join(dir, 'node_modules', 'dsh-compack-carp')
     rmSync(target, { recursive: true, force: true })
     try {
       symlinkSync(path.join(HERE), target)

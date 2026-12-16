@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Uninstall dsh-fish-jiyu from a DSH profile.
+# Uninstall dsh-compack-carp from a DSH profile.
 #
 # Reverses install.sh: removes the copied package, the dependency, the bundle
 # entry and the compaction-jiyu patch block. Restores compaction-vcc if it is
@@ -16,7 +16,7 @@ DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 PROFILE_DIR="$DSH_HOME/profiles/$PROFILE"
 PKG="$PROFILE_DIR/package.json"
 PATCH="$PROFILE_DIR/cordis.patch.yml"
-TARGET="$PROFILE_DIR/node_modules/dsh-fish-jiyu"
+TARGET="$PROFILE_DIR/node_modules/dsh-compack-carp"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -48,10 +48,10 @@ node - "$PKG" <<'NODE'
 const fs = require('node:fs')
 const [pkgPath] = process.argv.slice(2)
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-if (pkg.dependencies) delete pkg.dependencies['dsh-fish-jiyu']
+if (pkg.dependencies) delete pkg.dependencies['dsh-compack-carp']
 const bundles = pkg.dsh?.profile?.bundles
 if (Array.isArray(bundles)) {
-  pkg.dsh.profile.bundles = bundles.filter((b) => b !== 'dsh-fish-jiyu')
+  pkg.dsh.profile.bundles = bundles.filter((b) => b !== 'dsh-compack-carp')
 }
 fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
 console.log('package.json cleaned')
@@ -72,9 +72,9 @@ else
 fi
 
 # 卸载时把本地副本也清掉，否则下次重装会用旧的
-if [ -d "$PROFILE_DIR/local-packages/dsh-fish-jiyu" ]; then
-  rm -rf "$PROFILE_DIR/local-packages/dsh-fish-jiyu"
-  echo "removed: local-packages/dsh-fish-jiyu"
+if [ -d "$PROFILE_DIR/local-packages/dsh-compack-carp" ]; then
+  rm -rf "$PROFILE_DIR/local-packages/dsh-compack-carp"
+  echo "removed: local-packages/dsh-compack-carp"
 fi
 
 # 兜底：如果 patch 里已经没有任何启用的压缩引擎，就重新启用宿主自带的 basic。

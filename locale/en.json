@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Crucian · Linear Projection Compaction",
+    "title": "dsh-compack-carp · Linear Projection Compaction",
     "description": "Retrievable however long the chat gets: no model calls, cheaper than model-based compaction, and three-band retention keeps the transition smooth.",
     "detail": "docs/DETAIL.md"
   }

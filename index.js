@@ -1,6 +1,6 @@
 // 改这个包之前先读 docs/ORIENTATION.md（取向、四个不变量、什么情况该推翻）。边界见 docs/scope.md。
 /**
- * dsh-fish-jiyu —— 线性投影压缩引擎。
+ * dsh-compack-carp —— 线性投影压缩引擎。
  *
  * 引擎与编译器都在本包：`lib/engine/`（触发、保留区、事务、surface）与
  * `lib/compiler/`（条目渲染、词元、噪声、检查点）。内核最初搬自 dsh-compaction-vcc
@@ -86,7 +86,7 @@ try {
 const { estimateEntryTokens: estimateTokens } = await import('./lib/compiler/tokens.js')
 
 /** 检查点里写的后端名，验收时认这个。 */
-const PROVIDER = 'dsh-fish-jiyu'
+const PROVIDER = 'dsh-compack-carp'
 const MODEL = 'jiyu-v1'
 
 /** 最近几块永远保原文，留给「刚才那段话」。 */

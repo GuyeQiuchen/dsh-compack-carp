@@ -26,8 +26,8 @@ $pkgPath = Join-Path $profileDir 'package.json'
 $patchPath = Join-Path $profileDir 'cordis.patch.yml'
 $modDir = Join-Path $profileDir 'node_modules'
 $storeDir = Join-Path $profileDir 'local-packages'
-$storeCopy = Join-Path $storeDir 'dsh-fish-jiyu'
-$target = Join-Path $modDir 'dsh-fish-jiyu'
+$storeCopy = Join-Path $storeDir 'dsh-compack-carp'
+$target = Join-Path $modDir 'dsh-compack-carp'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
 if (-not (Test-Path $pkgPath)) { throw "profile not found: $pkgPath" }
@@ -73,25 +73,25 @@ foreach ($rel in @('lib/engine/base.js', 'lib/compiler/render.js', 'lib/host.js'
 $pkg = Get-Content $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not $pkg.dependencies) { $pkg | Add-Member -NotePropertyName 'dependencies' -NotePropertyValue ([pscustomobject]@{}) }
 $deps = $pkg.dependencies
-if (-not ($deps.PSObject.Properties.Name -contains 'dsh-fish-jiyu')) {
-  $deps | Add-Member -NotePropertyName 'dsh-fish-jiyu' -NotePropertyValue "link:$($storeCopy -replace '\\','/')"
-  Write-Host "dep: dsh-fish-jiyu added"
+if (-not ($deps.PSObject.Properties.Name -contains 'dsh-compack-carp')) {
+  $deps | Add-Member -NotePropertyName 'dsh-compack-carp' -NotePropertyValue "link:$($storeCopy -replace '\\','/')"
+  Write-Host "dep: dsh-compack-carp added"
 }
 if (-not $pkg.dsh) { $pkg | Add-Member -NotePropertyName 'dsh' -NotePropertyValue ([pscustomobject]@{}) }
 if (-not $pkg.dsh.profile) { $pkg.dsh | Add-Member -NotePropertyName 'profile' -NotePropertyValue ([pscustomobject]@{}) }
 $bundles = @($pkg.dsh.profile.bundles)
-if ($bundles -notcontains 'dsh-fish-jiyu') {
+if ($bundles -notcontains 'dsh-compack-carp') {
   $idx = [array]::IndexOf($bundles, 'dsh-compaction-vcc')
-  if ($idx -lt 0) { $bundles += 'dsh-fish-jiyu' }
+  if ($idx -lt 0) { $bundles += 'dsh-compack-carp' }
   else {
     # Insert after vcc via List.Insert. The old slice ($idx+1)..($Count-1) is a
     # descending range when vcc is the last element, which duplicated vcc.
     $list = [System.Collections.Generic.List[object]]::new($bundles)
-    $list.Insert($idx + 1, 'dsh-fish-jiyu')
+    $list.Insert($idx + 1, 'dsh-compack-carp')
     $bundles = $list.ToArray()
   }
   $pkg.dsh.profile.bundles = $bundles
-  Write-Host "bundle: dsh-fish-jiyu added after dsh-compaction-vcc"
+  Write-Host "bundle: dsh-compack-carp added after dsh-compaction-vcc"
 }
 [System.IO.File]::WriteAllText($pkgPath, ($pkg | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
 

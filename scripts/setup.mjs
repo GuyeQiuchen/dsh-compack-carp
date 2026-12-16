@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 一键安装 / 配置 dsh-fish-jiyu。
+ * 一键安装 / 配置 dsh-compack-carp。
  *
  * 为什么单独写这个脚本：2026-11-19 到 11-25 这段时间，安装出过好几类坑——
  *   · 包用符号链接装进去，引擎静默不激活；
@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const require = createRequire(import.meta.url)
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const PKG_NAME = 'dsh-fish-jiyu'
+const PKG_NAME = 'dsh-compack-carp'
 
 // —— 参数 ——————————————————————————————————————————————
 const argv = process.argv.slice(2)
@@ -200,7 +200,7 @@ function main() {
   const targetExisted = existsSync(target)
   const storeExisted = existsSync(storeCopy)
 
-  console.log(`\n鲫鱼 ${JSON.parse(readFileSync(path.join(HERE, 'package.json'), 'utf8')).version} · ${profileDir}${DRY ? '（dry-run，不写盘）' : ''}\n`)
+  console.log(`\ndsh-compack-carp ${JSON.parse(readFileSync(path.join(HERE, 'package.json'), 'utf8')).version} · ${profileDir}${DRY ? '（dry-run，不写盘）' : ''}\n`)
 
   // 0) 前置检查
   info('前置检查')
@@ -245,7 +245,7 @@ function main() {
     const dep = `link:${storeCopy.replace(/\\/g, '/')}`
     if (pkg.dependencies[PKG_NAME] !== dep) {
       pkg.dependencies[PKG_NAME] = dep
-      plan('package.json：写依赖 dsh-fish-jiyu')
+      plan('package.json：写依赖 dsh-compack-carp')
     }
     pkg.dsh = { ...(pkg.dsh ?? {}) }
     pkg.dsh.profile = { ...(pkg.dsh.profile ?? {}) }
@@ -345,8 +345,8 @@ function verify({ profileDir, pkgPath, target, patchPath, quiet = false }) {
 
   check('package.json 可解析', () => {
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-    if (!pkg.dependencies?.[PKG_NAME]) throw new Error('没有 dsh-fish-jiyu 依赖')
-    if (!Array.isArray(pkg.dsh?.profile?.bundles) || !pkg.dsh.profile.bundles.includes(PKG_NAME)) throw new Error('bundle 列表里没有 dsh-fish-jiyu')
+    if (!pkg.dependencies?.[PKG_NAME]) throw new Error('没有 dsh-compack-carp 依赖')
+    if (!Array.isArray(pkg.dsh?.profile?.bundles) || !pkg.dsh.profile.bundles.includes(PKG_NAME)) throw new Error('bundle 列表里没有 dsh-compack-carp')
     return `${pkg.dsh.profile.bundles.length} 个 bundle`
   })
 

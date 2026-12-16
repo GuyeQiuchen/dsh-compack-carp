@@ -1,4 +1,4 @@
-# Uninstall dsh-fish-jiyu from a DSH profile on Windows.
+# Uninstall dsh-compack-carp from a DSH profile on Windows.
 #
 # Reverses install.ps1: re-enables the vcc engine, removes the compaction-jiyu
 # patch block, deletes the copied package and cleans package.json.
@@ -20,7 +20,7 @@ if (-not $userHome) { throw 'cannot resolve the user home directory' }
 $profileDir = Join-Path $userHome ('.dsh\profiles\' + $Profile)
 $pkgPath = Join-Path $profileDir 'package.json'
 $patchPath = Join-Path $profileDir 'cordis.patch.yml'
-$target = Join-Path $profileDir 'node_modules\dsh-fish-jiyu'
+$target = Join-Path $profileDir 'node_modules\dsh-compack-carp'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
 if (-not (Test-Path $pkgPath)) { throw "profile not found: $pkgPath" }
@@ -36,10 +36,10 @@ if (Test-Path $patchPath) {
 # 1) package.json: drop the dependency and the bundle entry
 $pkg = Get-Content $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($pkg.dependencies) {
-  $pkg.dependencies.PSObject.Properties.Remove('dsh-fish-jiyu')
+  $pkg.dependencies.PSObject.Properties.Remove('dsh-compack-carp')
 }
 if ($pkg.dsh -and $pkg.dsh.profile -and $pkg.dsh.profile.bundles) {
-  $pkg.dsh.profile.bundles = @($pkg.dsh.profile.bundles | Where-Object { $_ -ne 'dsh-fish-jiyu' })
+  $pkg.dsh.profile.bundles = @($pkg.dsh.profile.bundles | Where-Object { $_ -ne 'dsh-compack-carp' })
 }
 [System.IO.File]::WriteAllText($pkgPath, ($pkg | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "package.json cleaned"

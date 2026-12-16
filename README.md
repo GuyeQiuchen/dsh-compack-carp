@@ -1,4 +1,4 @@
-# dsh-fish-jiyu
+# dsh-compack-carp
 
 > English: Tiered by recency, linearly projected — verbatim near, one fact line mid, keywords far. Deterministic rules at the core, with optional model summaries to enrich detail. Summaries are not there to chase longer memory at the cost of detail; they exist to keep a limited window tidy.
 
@@ -14,12 +14,18 @@
 
 > 一句话：**省的是上下文，不是记忆**。任何时候都能顺着 `seq` 走回原话。
 
+## 更名
+
+这个包原来叫 `dsh-fish-jiyu`（鲫鱼），从 1.5.6 起 npm 包名和 GitHub 仓库都改为 `dsh-compack-carp`。旧 npm 包已弃用；旧会话里的检查点、配置块 `compaction-jiyu` 和模型工具名 `jiyu_*` 保持原样，升级不需要重写历史。
+
+装新包前先把旧包 `dsh-fish-jiyu` 从 profile 里卸掉。两个包注册的是同一个压缩引擎条目，不能并存。
+
 ## 安装
 
 npm：
 
 ```sh
-dsh plugin --profile web add dsh-fish-jiyu
+dsh plugin --profile web add dsh-compack-carp
 ```
 
 本地 tgz / 源码：
@@ -104,7 +110,7 @@ dsh plugin --profile web add dsh-fish-jiyu
 被折叠  段落变成界桩，卡随之消失
 ```
 
-开启（profile patch 里，挂在鲫鱼引擎条目下）：
+开启（profile patch 里，挂在 dsh-compack-carp 引擎条目下）：
 
 ```yaml
 - id: compaction-jiyu
