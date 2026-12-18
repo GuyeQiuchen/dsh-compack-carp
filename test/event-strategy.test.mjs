@@ -340,7 +340,7 @@ test('多行卡进事件层：kind=handoff、行结构完整、不夹带正文�
   assert.match(lines[2], /^\[HANDOFF/)
   assert.match(lines[3], /^主人：/)
   assert.match(lines[4], /^↳/)
-  assert.ok(!String(cardEntry.text).includes('细节'), '不能夹带块里的正文尾巴')
+  assert.ok(!lines.slice(2).join('\n').includes('细节'), '卡片行不能夹带块里的正文尾巴')
 })
 
 test('工具输出里打印的卡片字样不算活卡，只有检查点里的卡才计数', () => {

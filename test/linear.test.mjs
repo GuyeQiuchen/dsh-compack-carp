@@ -4,7 +4,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { short, stripReminders, assignBlocks, extractKeywords, blockKeywords, tierOf, keepSpans, hardMarks, factLine, hasFactContent, keywordLine, pointerize, projectRegion, buildIndexLine, parseIndex, matchIndex } from '../lib/linear.js'
+import { short, stripReminders, assignBlocks, extractKeywords, blockKeywords, tierOf, keepSpans, hardMarks, factLine, hasFactContent, keywordLine, pointerize, projectRegion, buildIndexLine, parseIndex, matchIndex, DEFAULT_FACT_CAP } from '../lib/linear.js'
+import { estimateEntryTokens } from '../lib/compiler/tokens.js'
 
 /** 造一个节点。 */
 const node = (seq, role, text, tool = '') => ({ seq, role, text, tool, time: 1795400000000 + seq })
@@ -203,6 +204,53 @@ test('事实行句式：『用户』四十字 + seq / ↑『助手』八十字 +
   const line = factLine(block, { withEnding: true })
   assert.match(line, /^『用户』改阈值 seq 7$/m)
   assert.match(line, /^  ↑『助手』改好了，阈值降到 1000。 seq 8$/m)
+})
+
+test('事实行：默认用户标题 40 字、助手起手 80 字，不提前裁短', () => {
+  const [block] = assignBlocks([
+    node(1, 'user', '甲'.repeat(60)),
+    node(2, 'assistant', '乙'.repeat(100) + '。'),
+  ])
+  assert.equal([...block.title].length, 40)
+  assert.equal(block.title, `${'甲'.repeat(39)}…`)
+  assert.equal([...block.opening].length, 80)
+  assert.equal(block.opening, `${'乙'.repeat(79)}…`)
+  const [userLine, replyLine] = factLine(block, { withEnding: true }).split('\n')
+  assert.equal(userLine, `『用户』${'甲'.repeat(39)}… seq 1`)
+  assert.equal(replyLine, `  ↑『助手』${'乙'.repeat(79)}… seq 2`)
+})
+
+test('事实行：默认 factCap 不会截掉 40+80 字两行及 seq', () => {
+  const nodes = []
+  for (let i = 0; i < 8; i += 1) {
+    nodes.push(node(i * 2 + 1, 'user', '甲'.repeat(50)))
+    nodes.push(node(i * 2 + 2, 'assistant', '乙'.repeat(100) + '。'))
+  }
+  const blocks = assignBlocks(nodes)
+  const entries = nodes.map((n) => ({ seq: n.seq, text: n.text, kind: n.role }))
+  const out = projectRegion({
+    entries,
+    blocks,
+    targetTokens: 6000,
+    estimate: estimateEntryTokens,
+    nearBlocks: 3,
+    farWords: 6,
+    farShare: 0.15,
+    factCap: DEFAULT_FACT_CAP,
+    keywordCap: 24,
+    strategy: 'event',
+    nearShare: 0.1,
+    midShare: 0.8,
+    keywordShare: 0.1,
+  })
+  const facts = out.entries.filter((entry) => /^『用户』/.test(String(entry.text)))
+  assert.ok(facts.length > 0, '应该至少有一条事实行')
+  for (const entry of facts) {
+    const lines = String(entry.text).split('\n')
+    assert.equal(lines.length, 2, `两行事实不应被整行截断：${entry.text}`)
+    assert.match(lines[0], / seq \d+$/)
+    assert.match(lines[1], / seq \d+$/)
+  }
 })
 
 test('助手那行走首句（断在句号），后半段补充不进来', () => {

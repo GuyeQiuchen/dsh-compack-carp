@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 的**无损回取**压缩引擎：按距离把待压历史投成三档，近的保原文、中间的提纯、远的只剩关键词和 seq 指针，原文全部留在会话日志里，需要时按指针取回。
 
-> 1.5.0 起发布包包含 `test/`（`package.json` 的 `files` 列了它），在安装目录就能跑 `node --test test/*.mjs`：394 项。
+> 1.5.0 起发布包包含 `test/`（`package.json` 的 `files` 列了它），在安装目录就能跑 `node --test test/*.mjs`：404 项。
 
 ## 为什么做这个
 

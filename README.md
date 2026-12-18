@@ -138,7 +138,7 @@ dsh plugin --profile web add dsh-compack-carp
 | `retainTurns` / `retainTokens` | 1 / 20480 | 最近几轮、多少 token 不折 |
 | `strategy` | `legacy` | `legacy` 旧策略 / `event` 长记忆优先 |
 | `nearShare` / `midShare` / `keywordShare` | 79 / 15 / 5（有摘要 69 / 20 / 10） | 三档份额 |
-| `factCap` / `keywordCap` | 60 / 24（有摘要 60） | 单行 token 上限，0 = 不裁 |
+| `factCap` / `keywordCap` | 140 / 24 | 单行 token 上限，0 = 不裁 |
 | `blockSummary.mode` | `off` | `on` 时五回合一条事实，由模型写；`groupBlocks` 默认 5 |
 | `toolPrune.mode` | `on` | 小切开关（`shadow` 只算不写，仅供测试与诊断） |
 | `toolPrune.strategy` | 跟 `strategy` | `legacy` 挑着切 / `event` 整回合判定 |
@@ -149,6 +149,17 @@ dsh plugin --profile web add dsh-compack-carp
 > 默认值只有一处来源：`lib/engine/base.js` 与各模块的 `*_DEFAULTS`。面板显示的就是引擎真用的值，不另写字面量。
 
 ## 变更
+
+**1.5.7（2026-12-18）**
+
+- 事件策略继承两行事实时保留 `↑『助手』` 行和完整 seq 范围，不再丢失助手内容。
+- 默认事实行预算对齐：用户标题 40 字、助手起手 80 字、`factCap` 140 token；旧默认值会把两行事实截短。
+- 细节见 [docs/CHANGES-1.5.7.md](docs/CHANGES-1.5.7.md)。
+
+**1.5.6（2026-12-16）**
+
+- 包名和 GitHub 仓库更名为 `dsh-compack-carp`；旧 npm 包标记弃用，旧配置和 `jiyu_*` 工具名不变。
+- 细节见 [docs/CHANGES-1.5.6.md](docs/CHANGES-1.5.6.md)。
 
 **1.5.5（2026-12-14）**
 
@@ -161,7 +172,7 @@ dsh plugin --profile web add dsh-compack-carp
 ## 开发与测试
 
 ```sh
-npm test                     # 全量：44 个测试文件、401 个用例
+npm test                     # 全量：44 个测试文件、404 个用例
 node --test test/linear.test.mjs        # 单个文件
 node --test --test-name-pattern="事实行" test/*.test.mjs   # 按用例名筛
 ```

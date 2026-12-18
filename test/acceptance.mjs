@@ -51,7 +51,7 @@ function check(name, ok, detail = '') {
 // 默认就跟生产一致；要对照旧路径用 --engine=time。
 const engineArg = process.argv.find((a) => a.startsWith('--engine='))
 const ENGINE = engineArg === undefined ? 'plan' : engineArg.slice('--engine='.length)
-const blocks = assignBlocks(nodes, { titleChars: 24, maxQuotes: 3 })
+const blocks = assignBlocks(nodes, { maxQuotes: 3 })
 const before = sumTokens(entries)
 const targetTokens = Math.floor(before * 0.35)
 const result = projectRegion({

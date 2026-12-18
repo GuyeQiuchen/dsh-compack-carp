@@ -185,7 +185,7 @@ test('投影配置：engine 已弃用；nearShare 只在 event 策略下有含�
   // 不写时用默认
   const d = resolveConfig({})
   assert.equal(d.farShare, 0.15)
-  assert.equal(d.factCap, 60)
+  assert.equal(d.factCap, 140)
   assert.equal(d.keywordCap, 24)
   // 旧值不再校验，但要接受；未知键仍然报错
   assert.doesNotThrow(() => resolveConfig({ engine: 'plan2' }))

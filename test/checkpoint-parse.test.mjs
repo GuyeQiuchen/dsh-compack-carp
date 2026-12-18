@@ -24,6 +24,25 @@ test('parseCarriedBlocks 只认原文之前的生成行，不扫角色头之后�
   assert.equal(parsed[0].title, '标题')
 })
 
+test('两行事实继承时保留助手行和完整 seq 范围', () => {
+  const text = [
+    '『用户』复核 diff 后提交或装到 profile，… seq 76806',
+    '  ↑『助手』就是先看一眼我改了哪几行，确认没问题。 seq 76808',
+    '',
+    '『用户』也就是说，我现在重启这版就生效了对吧 seq 76815',
+    '  ↑『助手』不对，重启不会生效。 seq 76826',
+  ].join('\n')
+  const parsed = parseCarriedBlocks(text)
+  assert.equal(parsed.length, 2)
+  assert.equal(parsed[0].startSeq, 76806)
+  assert.equal(parsed[0].endSeq, 76809)
+  assert.equal(parsed[0].replySeq, 76808)
+  assert.equal(parsed[0].title, '复核 diff 后提交或装到 profile，…')
+  assert.equal(parsed[0].opening, '就是先看一眼我改了哪几行，确认没问题。')
+  assert.match(parsed[0].text, /^『用户』[^\n]+\n  ↑『助手』[^\n]+$/)
+  assert.equal(parsed[1].opening, '不对，重启不会生效。')
+})
+
 test('parseCarriedBlocks 跳过 source 已标明为近段原文的块范围', () => {
   const text = [
     '[块 seq 1] · 旧事实',
