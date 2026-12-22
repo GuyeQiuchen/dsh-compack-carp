@@ -117,6 +117,20 @@ function clampRatio(value) {
   return value > 1 ? 1 : value
 }
 
+/**
+ * 读数值型配置：空串 / null / 布尔值当「没写」，退回默认值。
+ * 直接 Number('') 会变成 0——farShare 被夹到 0.1、factCap / keywordCap 变成 0（不封顶），
+ * 与「没配置」的默认语义相反（与 handoff / blockSummary / toolPrune 的 numberOr 同口径）。
+ * @param value - 配置原值。
+ * @param fallback - 缺省值。
+ * @returns 数值。
+ */
+function numberSetting(value, fallback) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return fallback
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
 const EVENT_ARRAY_INDEX = new WeakMap()
 
 /**
@@ -924,9 +938,9 @@ export class FishLinearEngine extends DefaultEngine {
           nearBlocks: DEFAULT_NEAR_BLOCKS,
           midMax: DEFAULT_MID_MAX,
           farWords: DEFAULT_FAR_WORDS,
-          farShare: Number(this.config?.farShare ?? DEFAULT_FAR_SHARE),
-          factCap: Number(this.config?.factCap ?? DEFAULT_FACT_CAP),
-          keywordCap: Number(this.config?.keywordCap ?? DEFAULT_KEYWORD_CAP),
+          farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
+          factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
+          keywordCap: numberSetting(this.config?.keywordCap, DEFAULT_KEYWORD_CAP),
           strategy,
           summaries: new Map(),
           mergeKeys: null,
@@ -999,9 +1013,9 @@ export class FishLinearEngine extends DefaultEngine {
             nearBlocks: DEFAULT_NEAR_BLOCKS,
             midMax: DEFAULT_MID_MAX,
             farWords: DEFAULT_FAR_WORDS,
-            farShare: Number(this.config?.farShare ?? DEFAULT_FAR_SHARE),
-            factCap: Number(this.config?.factCap ?? DEFAULT_FACT_CAP),
-            keywordCap: Number(this.config?.keywordCap ?? DEFAULT_KEYWORD_CAP),
+            farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
+            factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
+            keywordCap: numberSetting(this.config?.keywordCap, DEFAULT_KEYWORD_CAP),
             strategy,
             summaries: new Map(),
             mergeKeys: null,
@@ -1076,17 +1090,17 @@ export class FishLinearEngine extends DefaultEngine {
         midMax: DEFAULT_MID_MAX,
         farWords: DEFAULT_FAR_WORDS,
         // 远段上限（0.4.16）可配；engine 固定 plan，nearShare 已弃用。
-        farShare: Number(this.config?.farShare ?? DEFAULT_FAR_SHARE),
+        farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
         // 单行成本封顶（0.4.21）：中段事实行 60 token、远段关键词行 24 token。
         // 实测同一预算下原文块 46→69，取回率不变。0 = 不裁。
-        factCap: Number(this.config?.factCap ?? DEFAULT_FACT_CAP),
+        factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
         // 2026-12-11（主人定）：用模型时关键词份额 10%，一行能放更多词——
         // 一行给 24 token 只够两个词，合并 5/10 回合的词会被裁掉。
         // 所以模型模式下按"更宽的一行"给（默认 60 token ≈ 8~10 个词），
         // 配置里显式写 keywordCap 仍然优先。
-        keywordCap: Number(
-          this.config?.keywordCap
-          ?? (blockSummaries.size > 0 ? DEFAULT_KEYWORD_CAP * 2.5 : DEFAULT_KEYWORD_CAP),
+        keywordCap: numberSetting(
+          this.config?.keywordCap,
+          blockSummaries.size > 0 ? DEFAULT_KEYWORD_CAP * 2.5 : DEFAULT_KEYWORD_CAP,
         ),
         strategy,
         summaries: blockSummaries,

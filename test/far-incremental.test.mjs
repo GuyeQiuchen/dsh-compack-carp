@@ -54,15 +54,20 @@ test('远段有硬上限：最多吃 target × farShare', () => {
   assert.ok(used <= Math.floor(target * DEFAULT_FAR_SHARE) + 40, `远段用了 ${used} 字符，超过上限`)
 })
 
-test('预算极小：远段跳过，但每个块仍留指针', () => {
+test('预算极小：远段跳过，但每个块仍有落脚点', () => {
   const { blocks, entries } = makeSession(6)
   const out = projectRegion({ entries, blocks, targetTokens: 300, estimate })
   assert.equal(out.stats.far, 0, '空间不够时不该硬塞远段')
+  const covered = (block) => out.entries.some((entry) => {
+    const text = String(entry.text ?? '')
+    const span = /^\[块 seq (\d+)(?:-(\d+))?\]/.exec(text)
+    if (span !== null) {
+      return Number(span[1]) <= block.startSeq && Number(span[2] ?? span[1]) >= block.endSeq - 1
+    }
+    return Number(entry.seq) >= block.startSeq && Number(entry.seq) < block.endSeq
+  })
   for (const block of blocks) {
-    assert.ok(
-      out.entries.some((entry) => Number(entry.seq) >= block.startSeq && Number(entry.seq) <= block.endSeq),
-      `块 ${block.startSeq} 连指针都没有`,
-    )
+    assert.ok(covered(block), `块 ${block.startSeq} 连落脚点都没有`)
   }
 })
 

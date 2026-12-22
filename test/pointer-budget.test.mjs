@@ -51,13 +51,16 @@ test('两个引擎压完都不超目标（指针也算进预算）', () => {
   }
 })
 
-test('每块都有落脚点），哪怕只留一行指针', () => {
+test('每块都有落脚点），哪怕只留一个界桩', () => {
   const { result, blocks } = project('plan', 20000)
   const covered = new Set()
   for (const entry of result.entries) {
+    const text = String(entry.text ?? '')
+    const span = /^\[块 seq (\d+)(?:-(\d+))?\]/.exec(text)
     for (const block of blocks) {
-      const seq = Number(entry.seq)
-      if (seq >= block.startSeq && seq < block.endSeq) covered.add(block.startSeq)
+      if (span !== null
+        ? Number(span[1]) <= block.startSeq && Number(span[2] ?? span[1]) >= block.endSeq - 1
+        : Number(entry.seq) >= block.startSeq && Number(entry.seq) < block.endSeq) covered.add(block.startSeq)
     }
   }
   assert.equal(covered.size, blocks.length)

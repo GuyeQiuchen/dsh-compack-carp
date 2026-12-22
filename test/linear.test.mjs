@@ -163,8 +163,12 @@ test('投影：预算再紧，每个块也有落脚点', () => {
   const result = projectRegion({ entries, blocks, targetTokens: 1, estimate: (text) => text.length })
   const covered = new Set()
   for (const entry of result.entries) {
+    const text = String(entry.text ?? '')
+    const span = /^\[块 seq (\d+)(?:-(\d+))?\]/.exec(text)
     for (const block of blocks) {
-      if (entry.seq >= block.startSeq && entry.seq < block.endSeq) covered.add(block.startSeq)
+      if (span !== null
+        ? Number(span[1]) <= block.startSeq && Number(span[2] ?? span[1]) >= block.endSeq - 1
+        : entry.seq >= block.startSeq && entry.seq < block.endSeq) covered.add(block.startSeq)
     }
   }
   assert.equal(covered.size, blocks.length)

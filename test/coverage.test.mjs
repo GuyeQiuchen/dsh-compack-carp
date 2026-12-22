@@ -16,14 +16,24 @@ function run(target) {
   return projectRegion({ entries, blocks, targetTokens: target, estimate, nearBlocks: 1, midMax: 140, farWords: 6 })
 }
 
-test('预算把前一块整个裁掉时，它必须留下指针（不能靠下一块的首条蒙混过去）', () => {
+/** 一条落点是否盖住这个块：块行看范围，其他行看 seq。 */
+function covers(entry, block) {
+  const text = String(entry.text ?? '')
+  const span = /^\[块 seq (\d+)(?:-(\d+))?\]/.exec(text)
+  if (span !== null) {
+    return Number(span[1]) <= block.startSeq && Number(span[2] ?? span[1]) >= block.endSeq - 1
+  }
+  return Number(entry.seq) >= block.startSeq && Number(entry.seq) < block.endSeq
+}
+
+test('预算把前一块整个裁掉时，它必须留下落脚点（不能靠下一块的首条蒙混过去）', () => {
   // 这个 target 下，40-47 整块被裁、48-55 整块保留——正是 off-by-one 的触发条件。
   const result = run(500)
-  const landed = result.entries.filter((entry) => entry.seq >= 40 && entry.seq < 48)
+  const landed = result.entries.filter((entry) => covers(entry, { startSeq: 40, endSeq: 48 }))
   assert.ok(landed.length > 0, '块 40-47 一行都没留下')
   assert.ok(
-    result.entries.some((entry) => /seq 40-47/.test(String(entry.text))),
-    '块 40-47 应该有一条「原文按 seq 取回」的指针',
+    result.entries.some((entry) => covers(entry, { startSeq: 40, endSeq: 48 })),
+    '块 40-47 应该有落脚点',
   )
 })
 
@@ -31,7 +41,7 @@ test('每个块在任何预算下都有落脚点', () => {
   for (const target of [2000, 800, 600, 500, 400, 350, 300, 200, 100]) {
     const result = run(target)
     for (const block of [{ startSeq: 40, endSeq: 48 }, { startSeq: 48, endSeq: 56 }]) {
-      const hit = result.entries.some((entry) => entry.seq >= block.startSeq && entry.seq < block.endSeq)
+      const hit = result.entries.some((entry) => covers(entry, block))
       assert.ok(hit, `target=${target} 时块 ${block.startSeq}-${block.endSeq - 1} 没落脚点`)
     }
   }

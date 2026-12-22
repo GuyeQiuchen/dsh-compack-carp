@@ -1,10 +1,12 @@
 # 变更记录（历史）
 
-当前版本与最新变更见 [README](../README.md#变更)。这里收 1.5.4 及更早的变更，
+当前版本与最新变更见 [README](../README.md#变更)。这里收 1.5.6 及更早的变更，
 每一版的完整细节在 `docs/CHANGES-<版本>.md`。
 
 ## 1.5.x
 
+- **1.5.6（2026-12-16）**：包名和 GitHub 仓库更名为 `dsh-compack-carp`；旧 npm 包标记弃用，旧配置和 `jiyu_*` 工具名不变。细节见 [CHANGES-1.5.6.md](CHANGES-1.5.6.md)。
+- **1.5.5（2026-12-14）**：`event` 检查点带上上一轮近段原文的 seq 范围，下一轮重建后继续参与分档；切回 `legacy` 也不丢。修掉旧检查点解析误判、`nearRawBlocks` 误计、`event` 卡片保护、摘要多调模型、重复编译和报告漏算。细节见 [CHANGES-1.5.5.md](CHANGES-1.5.5.md)。
 - **1.5.4（2026-12-14）**：不再限制宿主版本——`engines.dsh` 与三个 `@deepseek-ai/dsh-*` peer 从 `^0.3.0-rc.1` 改成 `*`，0.2.x 与 0.3.x 客户端都能装；`schemastery` 仍是 `^3.20.0`。细节见 [CHANGES-1.5.4.md](CHANGES-1.5.4.md)。
 - **1.5.3（2026-12-13）**：默认关掉宿主自带的工具结果裁剪（`dsh-compaction-tool-result-pruner`）——它和小切做同一件事，但挑较早的结果下刀，一次改写就让后面整段缓存作废；两个同时开着时下一条请求会从最早的刀口重读。想用宿主那个就把 `cordis.patch.yml` 里那两行删掉。细节见 [CHANGES-1.5.3.md](CHANGES-1.5.3.md)。
 - **1.5.2（2026-12-13）**：兼容 DSH 0.3.0-rc.1——`engines.dsh` 与三个 peer 升到 `^0.3.0-rc.1`、`schemastery` 升到 `^3.20.0`（0.3 加载器只认 `engines.dsh`，不满足就静默跳过整个 bundle）；测试跟着 0.3 的会话 API 走（`Session` 挪到 `dsh-session-store`，seq 改成 0 起）。测试 385 项。细节见 [CHANGES-1.5.2.md](CHANGES-1.5.2.md)。

@@ -1,0 +1,38 @@
+{
+  "boundaryChars": "的了着过是在和与及而或就都也很更才又还则之其这那有个把被让使对向从到为以于吗呢吧啊呀哦嗯你我他她它们给得地要能会可不没上下里中说做用看走来到去",
+  "topicStop": [
+    "我们", "你们", "他们", "这个", "那个", "这些", "那些", "什么", "怎么", "为什么", "因为", "所以",
+    "但是", "不过", "然后", "还是", "或者", "如果", "就是", "不是", "没有", "可以", "应该", "需要",
+    "现在", "刚才", "上次", "下次", "今天", "明天", "昨天", "时候", "地方", "东西", "事情", "问题",
+    "一个", "两个", "三个", "几个", "多少", "一些", "一下", "一点", "其实", "其他", "另外", "这样",
+    "那样", "这里", "那里", "哪里", "自己", "大家", "它们", "知道", "觉得", "看到", "收到", "开始",
+    "继续", "已经", "还有", "而且", "以及", "并且", "虽然", "仍然", "一样", "直接", "到底", "真的",
+    "好的", "的确", "确实", "主要", "基本", "完全", "整个", "部分", "一直", "主动"
+  ],
+  "enStop": [
+    "the", "and", "for", "with", "this", "that", "you", "are", "was", "were", "not", "but",
+    "have", "has", "had", "from", "they", "them", "their", "will", "would", "can", "could",
+    "what", "when", "then", "than", "your", "our", "out", "into", "about", "just", "like",
+    "also", "all", "any", "one", "two", "use", "using", "get", "got", "new", "now", "yes",
+    "no", "ok", "okay", "here", "there", "which", "while", "been", "being", "does", "did",
+    "make", "made", "some", "such", "only", "very", "more", "most", "much", "many", "each"
+  ],
+  "failureTypes": [
+    "TypeError", "AssertionError", "ReferenceError", "SyntaxError", "RangeError",
+    "ValueError", "KeyError", "ENOENT", "EACCES", "npm ERR!", "command not found", "Permission denied"
+  ],
+  "failurePhrases": [
+    {"needle": "no such file or directory", "label": "文件不存在"},
+    {"needle": "command not found", "label": "命令不存在"},
+    {"needle": "permission denied", "label": "无权限"},
+    {"needle": "fetch failed", "label": "抓取失败"},
+    {"needle": "subagent limit reached", "label": "子代理已满"},
+    {"needle": "not followed automatically", "label": "未自动跟随"},
+    {"needle": "not found", "label": "查无此项"},
+    {"needle": "cannot read properties", "label": "读取空值"}
+  ],
+  "messages": {
+    "sessionAlert": "[注意] 会话事件已到 {count} 条，距分卷门槛 {limit} 还差 {left}；取回会随日志变慢，该准备分卷 + 目录（见记忆页 projects/jiyu-limits.md）",
+    "unknownAlert": "\n[压缩告警] 未知块类型未纳入上下文：{detail}。原文要按 seq 用会话日志核对（取回工具只认正文块），先确认它是不是新格式。"
+  }
+}

@@ -7,18 +7,19 @@ import { assignBlocks, keywordLine, parseCarriedBlocks, projectRegion, tierOf } 
 const mk = (seq, role, text) => ({ seq, role, text, time: '' })
 const block = (extra = {}) => ({ startSeq: 100, endSeq: 105, title: '某件事', text: '某件事', carried: undefined, ...extra })
 
-test('解析检查点块行：事件行原档 1、关键词行原档 2、界桩丢掉', () => {
+test('解析检查点块行：事件行原档 1、关键词行原档 2、旧逐块指针迁成一条界桩', () => {
   const parsed = parseCarriedBlocks([
     '[块 seq 100-104] · 「鲫鱼压缩比是多少」 · 动过 bash · 起手「单次 3.0–3.4 倍。」 · 原文按 seq 取回',
     '[块 seq 105-109] 「记忆体检索给节还是给页」 词：检索 节',
     '[块 seq 40-60] 原文按 seq 取回',
   ].join('\n'))
-  assert.equal(parsed.length, 2, '界桩不继承')
-  assert.deepEqual(parsed.map((b) => b.carried), [1, 2])
-  assert.equal(parsed[0].title, '鲫鱼压缩比是多少')
-  assert.equal(parsed[0].opening, '单次 3.0–3.4 倍。')
-  assert.equal(parsed[1].opening, '')
-  assert.equal(parsed[0].endSeq, 105, 'endSeq 是开区间')
+  assert.equal(parsed.length, 3, '旧逐块指针合成界桩，不逐块继承')
+  assert.equal(parsed[0].boundary, true)
+  assert.deepEqual(parsed.slice(1).map((b) => b.carried), [1, 2])
+  assert.equal(parsed[1].title, '鲫鱼压缩比是多少')
+  assert.equal(parsed[1].opening, '单次 3.0–3.4 倍。')
+  assert.equal(parsed[2].opening, '')
+  assert.equal(parsed[1].endSeq, 105, 'endSeq 是开区间')
 })
 
 test('继承块不许升档：原档 2 的块不会被排到近段或事实行', () => {
