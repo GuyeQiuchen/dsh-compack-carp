@@ -4,7 +4,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { registerRecallTools } from '../lib/recall.js'
+import { saveToolOutput } from '../lib/tool-archive.js'
 
 const userEvent = (seq, text) => ({ seq, type: 'user/message', data: { content: [{ type: 'text', text }] } })
 
@@ -80,6 +84,68 @@ test('jiyu_search：没命中给提示', async () => {
   const tool = defs.find((def) => def.name === 'jiyu_search')
   const result = await tool.execute({ query: '完全不存在' }, exec)
   assert.match(result.text, /没搜到/)
+})
+
+test('jiyu_recall：按 id 取回磁盘归档的工具输出并支持分页', async () => {
+  const originalHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'jiyu-archive-recall-'))
+  try {
+    const raw = `ARCHIVE-RAW-START ${'Z'.repeat(7000)} ARCHIVE-RAW-END`
+    const saved = saveToolOutput({ sessionId: 'archive-session', text: raw })
+    assert.ok(saved?.id)
+    const { ctx, defs, exec } = setup()
+    exec.session.id = 'archive-session'
+    registerRecallTools(ctx)
+    const tool = defs.find((def) => def.name === 'jiyu_recall')
+    const first = await tool.execute({ id: saved.id }, exec)
+    assert.match(first.text, /ARCHIVE-RAW-START/)
+    assert.match(first.text, /还有更多：offset=/)
+    const nextOffset = Number(/offset=(\d+)/.exec(first.text)?.[1])
+    const second = await tool.execute({ id: saved.id, offset: nextOffset, maxChars: 20000 }, exec)
+    assert.match(second.text, /ARCHIVE-RAW-END/)
+    const missing = await tool.execute({ id: 't-missing' }, exec)
+    assert.match(missing.text, /找不到已归档的工具输出/)
+  } finally {
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
+  }
+})
+
+test('jiyu_recall：按 id + query 在归档内检索命中位置，再按 offset 读取片段', async () => {
+  const originalHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'jiyu-archive-search-'))
+  try {
+    const raw = `line one\nERROR alpha ${'x'.repeat(1200)}\nline three\nerror beta\nEND`
+    const saved = saveToolOutput({ sessionId: 'search-session', text: raw })
+    assert.ok(saved?.id)
+    const { ctx, defs, exec } = setup()
+    exec.session.id = 'search-session'
+    registerRecallTools(ctx)
+    const tool = defs.find((def) => def.name === 'jiyu_recall')
+
+    const found = await tool.execute({ id: saved.id, query: 'error' }, exec)
+    assert.match(found.text, /命中 2 处/)
+    assert.match(found.text, /offset=\d+ · 行 2：.*ERROR alpha/)
+    assert.match(found.text, /offset=\d+ · 行 4：.*error beta/)
+    const firstOffset = Number(/offset=(\d+)/.exec(found.text)?.[1])
+    assert.equal(raw.slice(firstOffset, firstOffset + 11), 'ERROR alpha')
+
+    const page = await tool.execute({ id: saved.id, offset: firstOffset, maxChars: 200 }, exec)
+    assert.match(page.text, /ERROR alpha/)
+
+    const limited = await tool.execute({ id: saved.id, query: 'error', maxHits: 1 }, exec)
+    assert.match(limited.text, /命中 2 处（显示前 1 处）/)
+    assert.doesNotMatch(limited.text, /error beta/)
+
+    const none = await tool.execute({ id: saved.id, query: '完全不存在的词' }, exec)
+    assert.match(none.text, /没有找到/)
+
+    const noId = await tool.execute({ query: 'error' }, exec)
+    assert.match(noId.text, /需要同时提供 id/)
+  } finally {
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
+  }
 })
 
 test('没有 session 时返回中文兜底，不抛异常', async () => {

@@ -21,7 +21,9 @@ import {
   DEFAULT_FAR_SHARE, DEFAULT_FACT_CAP, DEFAULT_KEYWORD_CAP,
 } from './lib/engine/api.js'
 // —— 决策报告（可删）：写一份 last-report.json，供 jiyu_inspect 读。
-import { makeReport, writeReport } from './lib/report.js'
+import { makeReport, writeReport, reportDir } from './lib/report.js'
+import { buildContextDirectory, normalizeDirectoryConfig } from './lib/context-directory.js'
+import { resolveActiveFromSeq, normalizeActiveProtection } from './lib/active-protection.js'
 import { buildIndexFromEntries, saveBlockIndex } from './lib/block-index.js'
 import { summarizeBlocks, normalizeSummaryConfig, eventShares, resolveModelTarget } from './lib/block-summary.js'
 import { mergeEvents, mergeSentences, eventKey, normalizeMergeConfig } from './lib/event-merge.js'
@@ -29,8 +31,9 @@ import { countBlockCards, resolveCardBudget } from './lib/card-budget.js'
 // —— 操作账本：只记本次压缩里做了什么，不继承、不判断重要性。
 import { collectOperationLedger, prependEntry } from './lib/operation-ledger.js'
 import { buildDialoguePool, generateCard, normalizeConfig, extractCard, estimateTokens as estimateHandoffTokens, HANDOFF_DEFAULTS, CARD_HEAD } from './lib/handoff.js'
-// —— 回合收尾工具小切（默认 on；shadow 只算不写，仅测试诊断用）。
-import { applyPrunings, resolveToolPruneConfig, selectTurnPrunings, toolPruneGainOk, CUT_PLACEHOLDER, isCutPlaceholder, lastCollectDiag } from './lib/tool-prune.js'
+// —— 工具结果即时小切（tools/post-execute；默认 on，shadow 只算不写，仅测试诊断用）。
+import { pruneToolResultImmediate, resolveToolPruneConfig, CUT_PLACEHOLDER, isCutPlaceholder } from './lib/tool-prune.js'
+import { saveToolOutput, removeToolOutput } from './lib/tool-archive.js'
 // —— 暂缓模块（可删）：工具入口在 tool.js；这里只用状态判断。
 import { isHeld, holdState } from './lib/hold.js'
 // —— 搬运诊断：模块被执行时留个时间戳，用来区分「没被加载」和「加载了但没激活」。
@@ -364,7 +367,7 @@ export function dropToolResultEntries(entries, byResult = new Map(), referenced 
     const text = String(entry?.text ?? '')
     // 小切留下的汇总行/占位行只属于当时的上下文，不是记忆。这里只检查 result，
     // 避免用户正文里偶然提到『已切』或『QAQ』时被误删。
-    if (text.includes('『已切』') || isCutPlaceholder(text, placeholderTemplate)) {
+    if (text.includes('『已切』') || text.includes('[已卸载]') || isCutPlaceholder(text, placeholderTemplate)) {
       stats.cutLines += 1
       stats.droppedChars += text.length
       continue
@@ -576,32 +579,6 @@ function appendToolPruneLog(row) {
   }
 }
 
-/** 用宿主 token meter 算 prefix/tail，拿不到就返回 0。 */
-function pruneCoverage(engine, session, selected) {
-  const first = selected[0]?.seq
-  if (first === undefined) return { prefixTokens: 0, tailTokens: 0, prefixShare: 0 }
-  let measurement
-  try {
-    measurement = engine.ctx.tokenMeter.measure(session)
-  } catch {
-    return { prefixTokens: 0, tailTokens: 0, prefixShare: 0 }
-  }
-  const nodes = Array.isArray(measurement?.nodes) ? measurement.nodes : []
-  const startIdx = nodes.findIndex((node) => Number(node?.seq) === Number(first))
-  if (startIdx < 0) return { prefixTokens: 0, tailTokens: 0, prefixShare: 0 }
-  let prefixTokens = 0
-  let tailTokens = 0
-  for (let index = 0; index < nodes.length; index += 1) {
-    const tokens = Number(nodes[index]?.tokens ?? 0)
-    if (index < startIdx) prefixTokens += tokens
-    else tailTokens += tokens
-  }
-  return {
-    prefixTokens,
-    tailTokens,
-    prefixShare: prefixTokens + tailTokens > 0 ? prefixTokens / (prefixTokens + tailTokens) : 0,
-  }
-}
 
 export class FishLinearEngine extends DefaultEngine {
   /** 设置面板另开一节，别和 vcc、fold 抢同一个键。 */
@@ -611,7 +588,6 @@ export class FishLinearEngine extends DefaultEngine {
     super(ctx, config)
     // 小切是附加功能：任何配置/监听失败都退回 off，绝不能连累鲫鱼启动。
     this.toolPruneConfig = { mode: 'off' }
-    this._toolPruneTurnStart = new Map()
     try {
       // strategy 一起传进去：new 策略（event）下小切走独立模式（『已切』行文），legacy 不变。
       // 小切自己有 strategy（legacy/event）；没写才跟压缩策略走。
@@ -631,100 +607,113 @@ export class FishLinearEngine extends DefaultEngine {
   }
 
   /**
-   * 回合收尾时的小切入口。默认 on；shadow 只计算并写日志，on 才改 surface。
-   * 必须挂在 agent/turn-stopping（turn 仍打开）而不是 turn/end：turn/end 之后追加
-   * tool/result 替换行会被会话格式校验判为 outside an open turn，整段会话损坏。
+   * 工具结果即时小切入口（1.5.8-next 新时机）。
+   * 挂在 tools/post-execute：每条工具结果执行完、下一次模型请求前逐条判断，
+   * 不再使用回合收尾的 agent/turn-stopping。shadow 只计算并写日志，on 才替换 content。
    */
   _installToolPrune(ctx) {
     const mode = String(this.toolPruneConfig.mode ?? 'off')
     if (mode !== 'shadow' && mode !== 'on') return
-    ctx.effect(() => {
-      const rememberTurnStart = ctx.on('session/event', (session, event) => {
-        try {
-          const id = String(session?.id ?? '')
-          if (id === '') return
-          if (event?.type === 'turn/start') {
-            this._toolPruneTurnStart.set(id, event.seq)
-            return
-          }
-          // turn 以 error/abort 结束时不会再触发 turn-stopping，必须在这里清掉。
-          if (event?.type === 'turn/end') this._toolPruneTurnStart.delete(id)
-        } catch {
-          /* 记不下来最多这一轮不切 */
-        }
-      })
-      // 必须在 turn 关闭前写替换行：turn/end 之后追加 tool/result 会被格式校验判为
-      // “outside an open turn”，整段会话损坏。agent/turn-stopping 是宿主的回合收尾钩子，
-      // 此时 turn 仍打开，替换行合法；它也不再需要 whenIdle / runMaintenance。
-      const pruneAtTurnStop = ctx.on('agent/turn-stopping', (payload) => {
-        try {
-          const agent = payload?.agent
-          const session = agent?.session
-          const turn = Number(payload?.turn)
-          if (session === undefined || session === null || !Number.isInteger(turn)) return
-          const id = String(session.id ?? '')
-          if (id === '') return
-          // 同一个 turn 可能因为 turn-stopping 期间收到新输入而再次触发；
-          // 不在 turn 号上提前去重。已经替换过的 seq 已不在 surface，collect 会自然排除，
-          // 第二次只处理后半段新增的结果。turnStart 留到 turn/end 再清。
-          const fromSeq = this._toolPruneTurnStart.get(id)
-          const lastSeq = Number(session.seq ?? 0)
-          const toSeq = lastSeq > 0 ? lastSeq - 1 : undefined
-          this._runToolPruneTurn(session, turn, { fromSeq, toSeq })
-        } catch (error) {
-          try {
-            console.warn(`compaction-jiyu: tool prune skipped: ${String(error?.message ?? error)}`)
-          } catch {
-            /* 日志不可用也不能挂 */
-          }
-        }
+    if (typeof ctx?.on !== 'function') return
+    const register = () => {
+      const onPostExecute = ctx.on('tools/post-execute', async (exec, result, next) => {
+        const decision = await next()
+        return this._pruneToolResultPostExecute(exec, result, decision)
       })
       return () => {
-        try { rememberTurnStart?.() } catch { /* 已释放 */ }
-        try { pruneAtTurnStop?.() } catch { /* 已释放 */ }
+        try { onPostExecute?.() } catch { /* 已释放 */ }
       }
-    })
+    }
+    if (typeof ctx?.effect === 'function') ctx.effect(register)
+    else register()
   }
 
-  /** 执行一回合的小切（shadow 只写日志，on 才替换）。 */
-  _runToolPruneTurn(session, turn, range = undefined) {
-    const mode = String(this.toolPruneConfig.mode ?? 'off')
-    if (mode !== 'shadow' && mode !== 'on') return
-    const result = selectTurnPrunings(session, turn, this.toolPruneConfig, range)
-    const coverage = pruneCoverage(this, session, result.selected)
-    const eventMode = this.toolPruneConfig.eventMode === true
-    // event 模式下小切的目的不是省 token，而是把结果换成一行『已切』；不受收益门槛限制。
-    const gainOk = eventMode
-      ? result.selected.length > 0
-      : result.selected.length > 0 && toolPruneGainOk({
-      savedTotal: result.savedTotal,
-      tailTokens: coverage.tailTokens,
-      prefixShare: coverage.prefixShare,
-    }, this.toolPruneConfig)
-    const row = {
-      at: new Date().toISOString(),
-      session: String(session?.id ?? ''),
-      turn,
-      // 采集诊断：扫了多少事件、本回合几条结果、分别被哪条规则挡掉（2026-12-11）。
-      diag: { ...lastCollectDiag },
-      mode,
-      candidates: result.candidates.length,
-      selected: result.selected.length,
-      savedTokens: result.savedTotal,
-      gainOk,
-      ...coverage,
-      seqs: result.selected.map((item) => item.seq),
-      tools: result.selected.map((item) => item.toolName),
+  /** 单条工具结果的后处理：按 200 token / 25% 节省门槛决定是否替换为短预览。 */
+  _pruneToolResultPostExecute(exec, result, decision) {
+    try {
+      if (!decision || decision.kind !== 'accept' || Object.hasOwn(decision, 'value')) return decision
+      const mode = String(this.toolPruneConfig?.mode ?? 'off')
+      if (mode !== 'on' && mode !== 'shadow') return decision
+      const toolName = String(exec?.name ?? exec?.toolName ?? '')
+      if (toolName === '') return decision
+      const content = Array.isArray(decision?.content)
+        ? decision.content
+        : (Array.isArray(result?.content) ? result.content : [])
+      const meta = decision?.meta ?? result?.meta ?? exec?.meta
+      const session = exec?.agent?.session ?? exec?.session
+      const sessionId = String(session?.id ?? '')
+      const input = {
+        toolName,
+        arguments: exec?.arguments ?? exec?.args,
+        content,
+        isError: result?.isError === true || decision?.isError === true,
+        exitCode: result?.exitCode ?? decision?.exitCode,
+        meta,
+        config: this.toolPruneConfig,
+      }
+      let plan = pruneToolResultImmediate(input)
+      let archive = null
+      let archiveError = ''
+      if (mode === 'on' && plan.changed === true) {
+        try {
+          // 替换发生在结果写日志前：必须先落盘原文，再带 archiveId 重新核对 25% 收益门槛。
+          archive = saveToolOutput({ sessionId, text: plan.originalText ?? '' })
+          if (archive === null) {
+            plan = { ...plan, changed: false, reason: 'archive-empty' }
+          } else {
+            const finalPlan = pruneToolResultImmediate({ ...input, archiveId: archive.id })
+            if (finalPlan.changed === true) {
+              plan = finalPlan
+            } else {
+              removeToolOutput({ id: archive.id, sessionId })
+              archive = null
+              plan = finalPlan
+            }
+          }
+        } catch (error) {
+          archiveError = String(error?.message ?? error)
+          if (archive !== null) {
+            try { removeToolOutput({ id: archive.id, sessionId }) } catch {}
+            archive = null
+          }
+          plan = { ...plan, changed: false, reason: 'archive-failed' }
+        }
+      }
+      const minTokens = Number(this.toolPruneConfig?.immediateMinTokens ?? 200)
+      const shouldLog = mode === 'shadow' || plan.changed === true || Number(plan.tokens ?? 0) >= minTokens
+      if (shouldLog) {
+        appendToolPruneLog({
+          at: new Date().toISOString(),
+          hook: 'tools/post-execute',
+          event: 'toolPrune',
+          session: sessionId,
+          turn: Number.isInteger(exec?.turn) ? exec.turn : undefined,
+          step: Number.isInteger(exec?.step) ? exec.step : undefined,
+          mode,
+          tool: toolName,
+          tokens: plan.tokens ?? 0,
+          outputTokens: plan.outputTokens ?? 0,
+          savedTokens: plan.saved ?? 0,
+          savedRatio: plan.savedRatio ?? 0,
+          minTokens,
+          minSavedRatio: Number(this.toolPruneConfig?.immediateMinSavedRatio ?? 0.25),
+          richContent: plan.richContent === true,
+          archiveId: archive?.id ?? '',
+          archiveError,
+          applied: mode === 'on' && plan.changed === true,
+          reason: plan.reason ?? '',
+        })
+      }
+      if (mode !== 'on' || plan.changed !== true) return decision
+      return { ...decision, kind: 'accept', content: plan.content }
+    } catch (error) {
+      try {
+        console.warn(`compaction-jiyu: tool prune post-execute skipped: ${String(error?.message ?? error)}`)
+      } catch {
+        /* 日志不可用也不能挂 */
+      }
+      return decision
     }
-    if (mode === 'on' && gainOk) {
-      const applied = applyPrunings(session, result.selected)
-      row.applied = applied.pruned.length
-      row.failed = applied.failed
-      row.savedTokens = applied.savedTokens
-    } else if (mode === 'on' && result.selected.length > 0) {
-      row.skipped = 'gain'
-    }
-    appendToolPruneLog(row)
   }
 
   /**
@@ -843,6 +832,10 @@ export class FishLinearEngine extends DefaultEngine {
       if (carriedRaw.blocks.length > 0) {
         blocks = [...blocks, ...carriedRaw.blocks].sort((a, b) => Number(a.startSeq) - Number(b.startSeq))
       }
+      // 1.5.8-next：当前任务保护（默认开）和上下文目录（默认开）都只依赖 seq/turn，不调模型。
+      const activeConfig = normalizeActiveProtection(this.config?.activeProtection ?? {})
+      const directoryConfig = normalizeDirectoryConfig(this.config?.contextDirectory ?? {})
+      const activeFromSeq = resolveActiveFromSeq(nodes, blocks, activeConfig)
       const generousTokens = Number(generous?.stats?.tokens ?? 0)
       // 正常路径没有基类编译结果；基线用放宽编译的 token（同配置下两者一致，
       // 只有基类被 cap 裁过时才会更小）。需要真正返回基类时再 getBase()。
@@ -923,32 +916,37 @@ export class FishLinearEngine extends DefaultEngine {
       let blockSummaries = new Map()
       let summaryInput = []
       let summaryCoverage = 0
+      const projectionOptions = (reserve, shareSet, extra = {}) => ({
+        entries: projectionEntries,
+        blocks,
+        targetTokens,
+        handoffReserve: reserve,
+        estimate: estimateTokens,
+        nearBlocks: DEFAULT_NEAR_BLOCKS,
+        midMax: DEFAULT_MID_MAX,
+        farWords: DEFAULT_FAR_WORDS,
+        farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
+        factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
+        keywordCap: numberSetting(
+          this.config?.keywordCap,
+          extra.keywordCapFallback ?? DEFAULT_KEYWORD_CAP,
+        ),
+        strategy,
+        summaries: extra.summaries ?? new Map(),
+        mergeKeys: extra.mergeKeys ?? null,
+        mergedSummaries: extra.mergedSummaries ?? new Map(),
+        nearShare: shareSet.near,
+        midShare: shareSet.mid,
+        keywordShare: shareSet.keyword,
+        activeFromSeq,
+      })
       let shares = eventShares(false, this.config ?? {})
       let previewShares = null
       let previewNearStarts = new Set()
       if (summaryConfig.mode === 'on' && strategy === 'event') {
         previewShares = eventShares(true, this.config ?? {})
         // 只做一次投影估算（不调模型），拿到预计近段原文块。
-        const preview = projectRegion({
-          entries: projectionEntries,
-          blocks,
-          targetTokens,
-          handoffReserve: reserveTokens,
-          estimate: estimateTokens,
-          nearBlocks: DEFAULT_NEAR_BLOCKS,
-          midMax: DEFAULT_MID_MAX,
-          farWords: DEFAULT_FAR_WORDS,
-          farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
-          factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
-          keywordCap: numberSetting(this.config?.keywordCap, DEFAULT_KEYWORD_CAP),
-          strategy,
-          summaries: new Map(),
-          mergeKeys: null,
-          mergedSummaries: new Map(),
-          nearShare: previewShares.near,
-          midShare: previewShares.mid,
-          keywordShare: previewShares.keyword,
-        })
+        const preview = projectRegion(projectionOptions(reserveTokens, previewShares))
         previewNearStarts = new Set((preview.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
         const nearFreshBlocks = []
         const candidates = []
@@ -1004,26 +1002,7 @@ export class FishLinearEngine extends DefaultEngine {
         // 模型失败时份额会从 69/20/10 退回 79/15/5，近段变大；重新估一次，
         // 别把已经回到近段的摘要再拿去合并（2026-12-14 修）。
         if (previewShares !== null && Number(shares.near) !== Number(previewShares.near)) {
-          const nearPreview = projectRegion({
-            entries: projectionEntries,
-            blocks,
-            targetTokens,
-            handoffReserve: reserveTokens,
-            estimate: estimateTokens,
-            nearBlocks: DEFAULT_NEAR_BLOCKS,
-            midMax: DEFAULT_MID_MAX,
-            farWords: DEFAULT_FAR_WORDS,
-            farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
-            factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
-            keywordCap: numberSetting(this.config?.keywordCap, DEFAULT_KEYWORD_CAP),
-            strategy,
-            summaries: new Map(),
-            mergeKeys: null,
-            mergedSummaries: new Map(),
-            nearShare: shares.near,
-            midShare: shares.mid,
-            keywordShare: shares.keyword,
-          })
+          const nearPreview = projectRegion(projectionOptions(reserveTokens, shares))
           mergeNearStarts = new Set((nearPreview.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
         }
         const lines = []
@@ -1080,38 +1059,16 @@ export class FishLinearEngine extends DefaultEngine {
           }
         }
       }
-      const projectOnce = (reserve) => projectRegion({
-        entries: projectionEntries,
-        blocks,
-        targetTokens,
-        handoffReserve: reserve,
-        estimate: estimateTokens,
-        nearBlocks: DEFAULT_NEAR_BLOCKS,
-        midMax: DEFAULT_MID_MAX,
-        farWords: DEFAULT_FAR_WORDS,
-        // 远段上限（0.4.16）可配；engine 固定 plan，nearShare 已弃用。
-        farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
-        // 单行成本封顶（0.4.21）：中段事实行 60 token、远段关键词行 24 token。
-        // 实测同一预算下原文块 46→69，取回率不变。0 = 不裁。
-        factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
+      const projectOnce = (reserve) => projectRegion(projectionOptions(reserve, shares, {
+        summaries: blockSummaries,
+        mergeKeys,
+        mergedSummaries,
         // 2026-12-11（主人定）：用模型时关键词份额 10%，一行能放更多词——
         // 一行给 24 token 只够两个词，合并 5/10 回合的词会被裁掉。
         // 所以模型模式下按"更宽的一行"给（默认 60 token ≈ 8~10 个词），
         // 配置里显式写 keywordCap 仍然优先。
-        keywordCap: numberSetting(
-          this.config?.keywordCap,
-          blockSummaries.size > 0 ? DEFAULT_KEYWORD_CAP * 2.5 : DEFAULT_KEYWORD_CAP,
-        ),
-        strategy,
-        summaries: blockSummaries,
-        mergeKeys,
-        mergedSummaries,
-        // 三档分配跟着摘要开关走：开着 69/20/10（事件层更可信，原文少留），
-        // 关着 79/15/5。配置里显式写的键仍然优先。
-        nearShare: shares.near,
-        midShare: shares.mid,
-        keywordShare: shares.keyword,
-      })
+        keywordCapFallback: blockSummaries.size > 0 ? DEFAULT_KEYWORD_CAP * 2.5 : DEFAULT_KEYWORD_CAP,
+      }))
       let projectedFinal = projectOnce(reserveTokens)
       // 先按来源估计投影一次，再按真渲染结果复核；预算变化时最多重投影一次。
       const rendered1 = countCardsInEntries(projectedFinal.entries)
@@ -1140,7 +1097,23 @@ export class FishLinearEngine extends DefaultEngine {
       // —— 会话体量提醒：过 6 万条就顶一行，平时不占字。
       // 2026-11-24 为什么放在压缩时：体积没有天花板，真正的墙是日志解析与内存，
       // 而这个信号不会自己冒出来——每次压缩是唯一稳定能看到 seqTo 的时刻。
-      const maxSeq = nodes.reduce((m, node) => Math.max(m, Number(node?.seq ?? 0)), 0)
+      const sessionMaxSeq = (() => {
+        try {
+          const live = prepared?.session
+          const events = typeof live?.snapshotEvents === 'function' ? live.snapshotEvents() : live?.events
+          if (Array.isArray(events)) {
+            return events.reduce((m, event) => Math.max(m, Number(event?.seq ?? 0) || 0), 0)
+          }
+          const last = Number(live?.lastSeq ?? live?.seq ?? 0)
+          return Number.isFinite(last) ? Math.max(0, last) : 0
+        } catch {
+          return 0
+        }
+      })()
+      const maxSeq = Math.max(
+        nodes.reduce((m, node) => Math.max(m, Number(node?.seq ?? 0) || 0), 0),
+        sessionMaxSeq,
+      )
       const alertText = sessionAlert(maxSeq) + unknownAlert(unknownTypes)
       // 顺序：提醒先进，账本再进，所以账本永远在最前。
       // 逐级退记账：继承块有几条、仍留原文几条、落成事实行/关键词行各几条、几条被界桩吃掉（2026-12-11）。
@@ -1156,32 +1129,70 @@ export class FishLinearEngine extends DefaultEngine {
         if (inherited.length === 0) return null
         const out = { carried: inherited.length, asRaw: 0, asFact: 0, asKeyword: 0, evicted: 0 }
         const nearRawStarts = new Set((projectedFinal.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
-        const seen = new Set()
+        const classified = new Set()
         for (const block of inherited) {
-          if (nearRawStarts.has(Number(block.startSeq))) out.asRaw += 1
+          if (nearRawStarts.has(Number(block.startSeq))) {
+            out.asRaw += 1
+            classified.add(Number(block.startSeq))
+          }
+        }
+        // 先认界桩：一条界桩覆盖的区间可能包含多个继承块，不能按 start 等值只记一个。
+        for (const entry of projectedFinal.entries) {
+          const text = String(entry?.text ?? '')
+          if (!text.includes('【界桩】')) continue
+          const span = blockSpanOf(text)
+          if (span === null) continue
+          for (const block of inherited) {
+            const start = Number(block.startSeq)
+            if (classified.has(start)) continue
+            if (start >= span.start && start < span.end) {
+              classified.add(start)
+              out.evicted += 1
+            }
+          }
         }
         for (const entry of projectedFinal.entries) {
           const span = blockSpanOf(entry?.text)
-          if (span === null || !inheritedByStart.has(span.start) || nearRawStarts.has(span.start)) continue
+          if (span === null || !inheritedByStart.has(span.start) || classified.has(span.start)) continue
           const text = String(entry.text)
-          seen.add(span.start)
+          classified.add(span.start)
           if (text.includes('词：')) out.asKeyword += 1
-          // 界桩 = 只剩「原文按 seq 取回」，那是出局，不是事实行（2026-12-11 修口径）。
+          // 旧式纯指针不算事实行。
           else if (/^\[块 seq \d+(?:-\d+)?\] 原文按 seq 取回/.test(text.trim())) out.evicted += 1
           else out.asFact += 1
         }
-        out.evicted = inherited.filter((block) => !nearRawStarts.has(Number(block.startSeq)) && !seen.has(Number(block.startSeq))).length
+        // 既没留原文、也没被任何输出行覆盖的继承块才算彻底出局；不反向覆盖上面已记的 evicted。
+        for (const block of inherited) {
+          const start = Number(block.startSeq)
+          if (classified.has(start)) continue
+          classified.add(start)
+          out.evicted += 1
+        }
         return out
       })()
       const withAlert = prependEntry(projectedFinal.entries, alertText, maxSeq, 'alert')
       const entries = prependEntry(withAlert, ledgerText, Number(prepared?.shadowedSeqs?.[0] ?? 0), 'ledger')
       const ledgerTokens = ledgerText === '' ? 0 : estimateTokens(ledgerText)
       const alertTokens = alertText === '' ? 0 : estimateTokens(alertText)
+      // 1.5.8-next：上下文目录放在检查点最前，只展示最终仍保留的区间和档位。
+      const directory = directoryConfig.mode === 'off'
+        ? { text: '', rows: [], tokens: 0 }
+        : buildContextDirectory({
+          blocks,
+          stats: projectedFinal.stats,
+          activeFromSeq,
+          config: directoryConfig,
+          meter: estimateTokens,
+        })
+      const directoryTokens = directory.text === '' ? 0 : estimateTokens(directory.text)
+      const withDirectory = directory.text === ''
+        ? entries
+        : prependEntry(entries, directory.text, Number(prepared?.shadowedSeqs?.[0] ?? 0), 'directory')
       // —— 边界 handoff（默认 off）：把本次被压区间的对话交给模型挑摘录，塞进新 checkpoint 末尾。
       // 实测（30 次真实压缩，29 次）区间第一条就是上一次的 checkpoint，所以"被压区间"≈"上次留下的近段"。
       // 只挑不改（每条必须是原文子串）；任何失败都退回"无 H"，不让压缩失败。
       let handoffInfo = { status: 'skipped', reason: 'off' }
-      let entriesFinal = entries
+      let entriesFinal = withDirectory
       let handoffTokens = 0
       if (handoffConfig.mode !== 'off' && !willGenerateCardFinal) {
         handoffInfo = { status: 'skipped', reason: 'card-cap' }
@@ -1225,14 +1236,14 @@ export class FishLinearEngine extends DefaultEngine {
             if (handoffConfig.mode === 'on') {
               // 内容对应的是区间最新边界，seq 就该用最新那条；原来挂最旧的，统计会偏。
               const anchorSeq = Number(shadowed[shadowed.length - 1] ?? shadowed[0] ?? 0)
-              entriesFinal = [...entries, { seq: anchorSeq, kind: 'handoff', text: out.text }]
+              entriesFinal = [...withDirectory, { seq: anchorSeq, kind: 'handoff', text: out.text }]
             }
           }
         } catch (error) {
           handoffInfo = { status: 'error', reason: String(error?.message ?? error).slice(0, 120) }
         }
       }
-      const after = projectedFinal.stats.tokens + ledgerTokens + alertTokens + (handoffConfig.mode === 'on' ? handoffTokens : 0)
+      const after = projectedFinal.stats.tokens + ledgerTokens + alertTokens + directoryTokens + (handoffConfig.mode === 'on' ? handoffTokens : 0)
       // 压不掉还不如不压：只有真的接近基线时才补跑基类，交回它的原样结果。
       if (baseTokens > 0 && after >= baseTokens * 0.98) {
         const fallback = await getBase()
@@ -1245,7 +1256,7 @@ export class FishLinearEngine extends DefaultEngine {
       }
       // 留一份决策报告给 jiyu_inspect 读：每块落在哪一档、为什么。
       // 顺带记下这次盖住的 seq 范围，被折掉的原文按区间回原始日志取。
-      const seqs = projectedFinal.entries.map((entry) => Number(entry?.seq)).filter((n) => Number.isFinite(n) && n > 0)
+      const seqs = projectedFinal.entries.map((entry) => Number(entry?.seq)).filter((n) => Number.isFinite(n) && n >= 0)
       writeReport(
         makeReport({
           session: sessionIdOf(prepared),
@@ -1267,6 +1278,18 @@ export class FishLinearEngine extends DefaultEngine {
           // 四档之外的两块，单独记账：报告才能自己证明「四档 + 账本 + 提醒 = 压后」。
           ledgerTokens,
           alertTokens,
+          directoryTokens,
+          contextDirectory: {
+            mode: directoryConfig.mode,
+            rows: directory.rows.length,
+            tokens: directoryTokens,
+          },
+          activeProtection: {
+            mode: activeConfig.mode,
+            turns: activeConfig.turns,
+            activeFromSeq,
+            blocks: activeFromSeq === null ? 0 : blocks.filter((block) => Number(block?.endSeq) > activeFromSeq).length,
+          },
           // base.compile() 的返回里没有 shadowedRange（它由事务在提交后补上），
           // 所以这里用 prepared 上的真实值，别写一个恒 null 的字段。
           shadowed: {
@@ -1304,7 +1327,7 @@ export class FishLinearEngine extends DefaultEngine {
         carriedLines: Array.isArray(projectedFinal.carriedLines) ? projectedFinal.carriedLines : [],
         entries: entriesFinal,
         capped: after > cap,
-        stats: { ...generous.stats, tokens: after, entries: entries.length },
+        stats: { ...generous.stats, tokens: after, entries: entriesFinal.length },
         linear: {
           strategy,
           cardsLive,
@@ -1326,6 +1349,8 @@ export class FishLinearEngine extends DefaultEngine {
           ledgerFailures: ledger.stats.failures,
           ledgerArtifacts: ledger.stats.artifacts,
           ledgerTokens,
+          directoryTokens,
+          activeFromSeq,
           alert: alertText !== '',
         },
       }
@@ -1340,8 +1365,10 @@ export class FishLinearEngine extends DefaultEngine {
         /* 没 stderr 也不能挂 */
       }
       try {
+        const dir = reportDir()
+        mkdirSync(dir, { recursive: true })
         appendFileSync(
-          path.join(homedir(), '.dsh', 'fish-jiyu', 'skip.log'),
+          path.join(dir, 'skip.log'),
           `${new Date().toISOString()} | ${skipReason}\n`,
         )
       } catch {

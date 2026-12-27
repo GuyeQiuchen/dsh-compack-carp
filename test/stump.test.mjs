@@ -29,7 +29,7 @@ test('被挤掉的块只有一个界桩，没有逐块指针', () => {
   const out = projectRegion({ entries, blocks, targetTokens: 300, estimate })
   const boundaries = out.entries.filter((entry) => String(entry.text).includes('【界桩】'))
   assert.equal(boundaries.length, 1, '只能有一条界桩')
-  assert.match(boundaries[0].text, /^\[块 seq 1-\d+\] 【界桩】/)
+  assert.match(boundaries[0].text, /^\[块 seq 100-\d+\] 【界桩】/)
   const pointers = out.entries.filter((entry) => /^\[块 seq \d+-\d+\] 原文按 seq 取回$/.test(String(entry.text)))
   assert.equal(pointers.length, 0, '界桩之外不该再有逐块指针')
   assert.equal(out.carriedLines.filter((line) => line.includes('【界桩】')).length, 1)

@@ -53,11 +53,11 @@ dsh plugin --profile web add dsh-compack-carp
 | 工具 | 用途 |
 | --- | --- |
 | `jiyu_search(query, limit, all)` | 按关键词搜会话原文（含已折叠与在窗口内的），返回 `seq` 与摘录，标注「已折叠 / 在窗口内」 |
-| `jiyu_recall(from, to, offset, maxChars)` | 按 `seq` 区间读回原文，默认 6000 字一页，页尾给下一页 offset |
+| `jiyu_recall(from, to, offset, maxChars)` / `jiyu_recall(id, ...)` | 按 `seq` 区间读回会话原文，或按 `id` 读回被即时卸载的工具输出归档，默认 6000 字一页，页尾给下一页 offset；传 `id + query` 可先在归档内做不区分大小写的字面检索，返回命中 offset / 行号 / 摘录，再用同一个 id 加 `offset` 读取那一小段 |
 | `jiyu_blocks(tier, limit)` | 列最近一次压缩的块：档位、`seq` 区间、分档理由 |
 | `jiyu_find(query, limit)` | 在最近一次压缩的块索引里做本地 BM25 定位（零模型调用），拿 1–3 个区间再去 `jiyu_recall` |
 
-典型路径：`jiyu_find("部署脚本")` → `seq 1200-1204` → `jiyu_recall(1200, 1204)` 只读这五条；`jiyu_find` 覆盖不到时用 `jiyu_search` 找到 `seq` 再 `recall`。
+典型路径：`jiyu_find("部署脚本")` → `seq 1200-1204` → `jiyu_recall(1200, 1204)` 只读这五条；`jiyu_find` 覆盖不到时用 `jiyu_search` 找到 `seq` 再 `recall`。归档的工具输出是 `jiyu_recall(id, query="关键词")` → 命中 `offset` → `jiyu_recall(id, offset=命中, maxChars=2000)`，不用从第 0 页盲翻。
 
 > 先 `find`（便宜、只读索引），`find` 不中就 `search`（扫原文），最后才 `recall`（读正文）。顺序反了会白读很多字。
 
@@ -81,22 +81,36 @@ dsh plugin --profile web add dsh-compack-carp
 
 > 三档不追求「压得最小」，追求**每一档都还能认出来这段是什么**。真要细节，`seq` 一直在。
 
-## 小切：回合末把工具结果换成一行
+## 小切：工具结果返回后立即把大输出换成短预览
 
-每回合的工具输出往往在上下文里占有极大的面积：一方面稀释了模型的注意力，另一方面旧的结果会误导模型，所以我们在回合末把它们替换掉。由于是回合内切除，此功能不保证省钱，只保证省上下文，比起激进的长记忆小切模式，更推荐使用保守一些的旧策略小切模式。
+1.5.8-next 起，小切不再等回合末，而是挂在 `tools/post-execute`：**每条工具结果执行完、下一次模型请求之前**单独判断，逐条处理。
 
 ```
-判定   这一回合除「我的回答」和「快照」之外的内容合计 ≥ 2000 token → 全切（有多少切多少，不限条数）
-       合计不到 → 成功的一条都不切；失败（isError / 非零退出码）不论大小都切
-形状   第一条：『已切』成功 12 条 · 跑命令/跑测试 · 答「我当时那句话」 · seq 50220-50276
-       其余：『QAQ』（占位样式可配，见配置 allowMissingExit/placeholder）
-白名单 ask_user_question 的回执恒不切——那是主人选了什么、填了什么
-去向   『已切』汇总行、占位行、工具调用行，在下次压缩时整条丢弃，不进检查点；原文按 seq 可取
+时机   tools/post-execute（单条工具结果返回后）
+门槛   文本 token < 200 → 不处理；处理后节省不足 25% → 跳过
+      → 都通过才换成 [已卸载] 工具 · 退出状态 · 原 N tokens + 按输出类型保留的短预览
+模式   legacy / event 都走同一套逐条门槛：
+      legacy 保持工具白名单、失败/非零退出/受保护命令保护；
+      event 普通文本仍豁免工具白名单；失败结果也按上述门槛判断；
+      附带图片/附件/音频的结果两种模式都走工具白名单，替换时只换文本块，图片等非文本块原样保留
+保护   ask_user_question、jiyu_* 内部工具不切
+归档   替换前把原始文本写入 $DSH_HOME/fish-jiyu/tool-out/<session-hash>/<id>.txt（0600）；
+      预览尾部带 回查：jiyu_recall id=<id>，可按 id 加 query 查关键词，或用 offset/maxChars 分页读原文；
+      归档写失败时跳过本次卸载，保留原结果
+去向   短预览在结果进入会话日志前替换；会话日志里只剩预览，原文由磁盘归档层负责
 ```
 
-两套模式：`toolPrune.strategy: legacy` 按工具挑着切（条数/总量有上限），`event` 就是上面这套整回合判定。它跟压缩策略解耦——压缩用长记忆优先、小切用旧策略也能配。
+短预览先认输出类型，再选保留方式。各类型默认预算 900 tokens，超出时少列同类条目并明确写还有多少条没列出：
 
-> 小切省的是**上下文体积**，不是记忆：切掉的东西只在当时那个窗口里消失，日志里一条没少。
+- **源码**：文件路径、文件头用途、声明/类/函数签名与行号；函数体、常量原值和注释只说明未展示，不再用尾部的几个大括号凑数。
+- **grep**：保留每处命中的行号和行首摘录，单行超过 96 字只截尾；命中多到放不下时写清剩余数量。
+- **命令里的路径:行片段**：按文件归并，每条命中仍计入总数；能认出声明、方法和字段的列符号与行号，普通语句只计条数。
+- **JSON**：数组留长度、元素字段名和首尾样例；对象留顶层键与值类型，不展开完整正文。
+- **其他文本**：兜底仍留开头、结尾和省略行数；被截掉的中间若有错误行，单独提为 `关键错误`。
+
+预览的用途是让模型认出这段是什么、值不值得回查，不能替代完整阅读。源码函数体、长行余文和 JSON 的中间项没有进入上下文，需要时按 id 回查。
+
+> 小切省的是**上下文体积**，不是费用保证：被切掉的原文如果频繁回查，新增模型请求的缓存读取、未缓存输入和输出费用可能超过首次节省；它是否改善工作质量也还缺少对照结论。即时卸载不走 `agent/turn-stopping`，旧的回合末『已切』/『QAQ』整批逻辑不再由钩子触发（相关辅助函数仅保留作兼容与回归测试）。归档文件不会自动清理，确认不再需要后可手动删除对应 `tool-out` 目录。
 
 ## H 边界交接卡（可选，默认关闭）
 
@@ -142,14 +156,22 @@ dsh plugin --profile web add dsh-compack-carp
 | `factCap` / `keywordCap` | 140 / 24 | 单行 token 上限，0 = 不裁 |
 | `blockSummary.mode` | `off` | `on` 时五回合一条事实，由模型写；`groupBlocks` 默认 5 |
 | `toolPrune.mode` | `on` | 小切开关（`shadow` 只算不写，仅供测试与诊断） |
-| `toolPrune.strategy` | 跟 `strategy` | `legacy` 挑着切 / `event` 整回合判定 |
-| `toolPrune.eventModeMinTokens` | 2000 | 整回合合计门槛 |
-| `toolPrune.placeholder` | `『QAQ』` | 占位行样式，支持 `{seq}` `{tool}` `{action}` |
+| `toolPrune.strategy` | 跟 `strategy` | `legacy` 保留工具白名单等保护 / `event` 普通文本豁免工具白名单 |
+| `toolPrune.immediateMinTokens` | 200 | 单条结果低于该 token 数不处理 |
+| `toolPrune.immediateMinSavedRatio` | 0.25 | 替换后至少比原文少 25% 才生效 |
+| `toolPrune.preview` | `true` | 换 `[已卸载]` 分类短预览；`false` 换短指针 |
+| `toolPrune.previewMaxTokens` | 900 | 源码/grep/路径:行/JSON 预览的 token 预算；超出时少列条目并标明省略数量 |
 | `handoff.mode` | `off` | H 卡片开关（`shadow` 同上，不对外） |
 
 > 默认值只有一处来源：`lib/engine/base.js` 与各模块的 `*_DEFAULTS`。面板显示的就是引擎真用的值，不另写字面量。
 
 ## 变更
+
+**1.5.8-next（2026-12-25，实验版）**
+
+- 小切时机从 `agent/turn-stopping` 改为 `tools/post-execute`，legacy/event 都逐条监控：≥200 token 且替换后至少省 25% 才替换为 `[已卸载]` 短预览；附带图片的结果仍走工具白名单并保留非文本块。
+- 检查点头部新增 `[上下文目录]`；新增按回合/用户块计算的当前任务保护，预算淘汰和界桩不能折走当前任务。
+- 细节见 [docs/CHANGES-1.5.8-next.md](docs/CHANGES-1.5.8-next.md)。
 
 **1.5.7（2026-12-18）**
 
@@ -162,7 +184,7 @@ dsh plugin --profile web add dsh-compack-carp
 ## 开发与测试
 
 ```sh
-npm test                     # 全量：44 个测试文件、404 个用例
+npm test                     # 全量：50 个测试文件
 node --test test/linear.test.mjs        # 单个文件
 node --test --test-name-pattern="事实行" test/*.test.mjs   # 按用例名筛
 ```

@@ -57,7 +57,7 @@ test('摘要只发给预计掉出近段的新块，留在近段的块不进模�
     assert.ok(out.entries.some((entry) => String(entry.text).includes('摘要内容')), '事件行应该用上摘要')
 
     const nearSeqs = out.entries
-      .filter((entry) => !/^\[块 seq|^『用户』/.test(String(entry.text)))
+      .filter((entry) => entry.kind !== 'directory' && !/^\[块 seq|^『用户』/.test(String(entry.text)))
       .map((entry) => Number(entry.seq))
     assert.ok(nearSeqs.length > 0, '应该有留在近段的原文')
     const promptText = seen.join('\n')

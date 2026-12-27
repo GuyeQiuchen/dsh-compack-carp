@@ -92,47 +92,33 @@
 </div>
 
 <div class="card">
-  <h2>小切 toolPrune</h2>
+  <h2>小切 toolPrune（tools/post-execute 逐条即时）</h2>
   <div class="row"><label>小切开关</label>
     <div class="ctl"><select id="toolPruneMode"><option value="on">on 开</option><option value="off">off 关</option></select></div>
     <span class="hint">关掉 = 一条都不切，原样留在上下文里</span>
   </div>
   <div class="row"><label>小切模式</label>
     <div class="ctl"><select id="toolPruneStrategy">
-      <option value="legacy">旧策略小切（按工具挑）</option>
-      <option value="event">长记忆小切（整回合一刀）</option>
+      <option value="legacy">旧策略小切（工具白名单 + 失败保护）</option>
+      <option value="event">长记忆小切（普通文本免白名单，图片仍过白名单）</option>
     </select><span class="badge" id="scopeBadge"></span></div>
-    <span class="hint">两种可以混搭：压缩用长记忆优先，小切照样能用旧策略</span>
+    <span class="hint">两种可以混搭：压缩用长记忆优先，小切照样能用旧策略；每条工具结果在返回后、下次请求前单独判断</span>
   </div>
-  <div class="row" data-scope="event"><label>占位样式 placeholder</label>
-    <div class="ctl"><input id="placeholder" type="text" placeholder="『QAQ』"></div>
-    <span class="hint">同一回合其余被切的留这一行；可用 {seq} {tool} {action}，如『已切』{seq}</span>
+  <div class="row" data-scope="shared"><label>最小 token immediateMinTokens</label>
+    <div class="ctl"><input id="immediateMinTokens" type="number" min="1" step="10"></div>
+    <span class="hint">单条工具结果文本低于这个 token 数不处理；默认 200，200 起处理</span>
   </div>
-  <div class="row" data-scope="event"><label>一刀门槛 eventModeMinTokens</label>
-    <div class="ctl"><input id="eventModeMinTokens" type="number" min="1" step="100"></div>
-    <span class="hint">一回合里除回答与快照外的内容合计到这个数就整刀切；失败永远切；ask_user_question 的回执恒不切</span>
+  <div class="row" data-scope="shared"><label>最小节省比例 immediateMinSavedRatio</label>
+    <div class="ctl"><input id="immediateMinSavedRatio" type="number" min="0" max="1" step="0.05"></div>
+    <span class="hint">替换后至少比原文少这个比例才生效；0.25 = 至少省 25%，不足则跳过</span>
   </div>
-  <div class="row" data-scope="legacy"><label>放行无退出码 allowMissingExit</label>
-    <div class="ctl"><input id="allowMissingExit" type="checkbox"></div>
-    <span class="hint">本地子进程不给退出码时也允许切</span>
-  </div>
-  <div class="row" data-scope="legacy"><label>门槛 minTokens</label>
-    <div class="ctl"><input id="minTokens" type="number" min="100" step="100"></div>
-    <span class="hint">单条输出超过这个 token 才进候选</span>
-  </div>
-  <div class="row" data-scope="legacy"><label>read 门槛</label>
-    <div class="ctl"><input id="minTokensRead" type="number" min="100" step="100"></div>
-  </div>
-  <div class="row" data-scope="legacy"><label>grep 门槛</label>
-    <div class="ctl"><input id="minTokensGrep" type="number" min="100" step="100"></div>
-  </div>
-  <div class="row" data-scope="legacy"><label>读文件命令门槛</label>
-    <div class="ctl"><input id="bashFileReadMinTokens" type="number" min="100" step="100"></div>
-    <span class="hint">sed/cat/head/tail/grep/rg/awk</span>
+  <div class="row" data-scope="shared"><label>短预览 preview</label>
+    <div class="ctl"><input id="preview" type="checkbox"></div>
+    <span class="hint">开启时换成 [已卸载] + 开头/结尾短预览；关闭则换短指针。原文会先归档，预览带 jiyu_recall id=… 可读回</span>
   </div>
   <div class="row" data-scope="legacy"><label>取消整条跳过名单</label>
     <div class="ctl"><input id="protectedCommandsEmpty" type="checkbox"></div>
-    <span class="hint">勾上 = 没有例外</span>
+    <span class="hint">勾上 = 没有例外（legacy 命令保护；归档写入失败或节省不足会自动跳过本次卸载）</span>
   </div>
 </div>
 
@@ -166,36 +152,37 @@
 
 <script>
 const FIELDS = ['mode','blockSummaryProvider','blockSummaryModel','thresholdRatio','retainTurns','retainTokens',
-  'toolPruneMode','toolPruneStrategy','eventModeMinTokens','placeholder','allowMissingExit','minTokens','minTokensRead','minTokensGrep','bashFileReadMinTokens','protectedCommandsEmpty',
+  'toolPruneMode','toolPruneStrategy','immediateMinTokens','immediateMinSavedRatio','preview','protectedCommandsEmpty',
   'handoffMode','handoffMaxTokens','handoffMinTargetTokens','handoffProvider','handoffModel'];
 const HINTS = {
   window: '旧策略：近段吃满，更早的直接跳关键词。零模型调用',
   rules: '近段原文 + 中间两行事实 + 关键词，每次只降一级。零模型调用',
   model: '跟"不用模型"一样，只是中间那行事实由模型写成一段话。压缩会慢十几秒',
 };
-const EVENT_ONLY = ['placeholder','eventModeMinTokens'];
-const LEGACY_ONLY = ['allowMissingExit','minTokens','minTokensRead','minTokensGrep','bashFileReadMinTokens','protectedCommandsEmpty'];
+const SHARED_ONLY = ['immediateMinTokens','immediateMinSavedRatio','preview'];
+const EVENT_ONLY = [];
+const LEGACY_ONLY = ['protectedCommandsEmpty'];
+const ALL_SCOPED = [...SHARED_ONLY, ...EVENT_ONLY, ...LEGACY_ONLY];
 
 const msg = document.getElementById('msg');
 const effBox = document.getElementById('effective');
 function say(text, kind) { msg.textContent = text; msg.className = kind || ''; }
 function hint() { document.getElementById('modeHint').textContent = HINTS[document.getElementById('mode').value] || ''; }
 
-// ── 按小切模式分组显隐（照溯 2026-12-11 的建议）────────────────────────────
-// placeholder 只在 event 分支用（lib/tool-prune.js:595），旧策略走 cutLineText 的固定行。
+// ── 按小切模式分组显隐（1.5.8-next：逐条即时小切；旧整回合阈值/占位已移除）────
 function applyScope() {
   const on = document.getElementById('toolPruneMode').value !== 'off';
   const strategy = document.getElementById('toolPruneStrategy').value;
   const event = strategy === 'event';
-  const show = new Set(on ? (event ? EVENT_ONLY : LEGACY_ONLY) : []);
+  const show = new Set(on ? [...SHARED_ONLY, ...(event ? EVENT_ONLY : LEGACY_ONLY)] : []);
   let hidden = 0;
   for (const row of document.querySelectorAll('.row[data-scope]')) {
     const scope = row.dataset.scope;
-    const visible = on && ((scope === 'event') === event);
+    const visible = on && (scope === 'shared' || ((scope === 'event') === event));
     row.classList.toggle('scope-hidden', !visible);
     if (!visible) hidden += 1;
   }
-  for (const id of [...EVENT_ONLY, ...LEGACY_ONLY]) {
+  for (const id of ALL_SCOPED) {
     const el = document.getElementById(id);
     if (el && !show.has(id)) el.disabled = true; else if (el) el.disabled = false;
   }

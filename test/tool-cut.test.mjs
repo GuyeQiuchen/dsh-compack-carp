@@ -65,7 +65,7 @@ test('event 模式：整回合合计够 2000 就一起切（小成功的也切�
   const small = 'Wrote 40 bytes'
   // 真实形状：tool-call 挂在 assistant/message 的 content 里，tool/result 是单独事件。
   const events = [
-    { seq: 1, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'tool-call', id: 'c1', name: 'write', arguments: '{"path":"a.js"}' }] } } },
+    { seq: 1, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'tool-call', id: 'c1', name: 'bash', arguments: '{"command":"echo hi"}' }] } } },
     { seq: 2, type: 'tool/result', data: { turn: 1, message: { toolCallId: 'c1', content: [{ type: 'text', text: small }] } } },
     { seq: 3, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'tool-call', id: 'c2', name: 'bash', arguments: '{"command":"cat big.txt"}' }] } } },
     { seq: 4, type: 'tool/result', data: { turn: 1, message: { toolCallId: 'c2', content: [{ type: 'text', text: big }] } } },

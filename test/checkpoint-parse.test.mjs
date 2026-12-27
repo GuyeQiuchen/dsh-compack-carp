@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCarriedBlocks } from '../lib/linear.js'
+import { keywordLine, parseCarriedBlocks } from '../lib/linear.js'
 import { extractCard } from '../lib/handoff.js'
 import { collectNodes } from '../index.js'
 
@@ -86,4 +86,16 @@ test('检查点 source 的生成行被读走，下一轮不用再扫正文', () 
   assert.ok(node)
   assert.deepEqual(node.carryLines, ['[块 seq 1] · 旧事实'])
   assert.equal(parseCarriedBlocks(node.carryLines.join('\n\n')).length, 1)
+})
+
+test('重复引号与截断的关键词行渲染后只留一层引号', () => {
+  const cases = [
+    ['[块 seq 7-8] 「「「到底怎么说」 词：a', '到底怎么说', '[块 seq 7-8] 「到底怎么说」'],
+    ['[块 seq 9-10] 「「「那只能…', '那只能…', '[块 seq 9-10] 「那只能…」'],
+  ]
+  for (const [line, title, rendered] of cases) {
+    const [block] = parseCarriedBlocks(line)
+    assert.equal(block.title, title)
+    assert.equal(keywordLine(block, []), rendered)
+  }
 })

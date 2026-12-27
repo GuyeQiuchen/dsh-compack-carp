@@ -168,6 +168,48 @@ test('溢出恢复：失败且 surface 没前进，保留原始错误不 retry',
   assert.ok(logs.some(([level, m]) => level === 'warn' && m.includes('context-overflow compaction failed: compile died')))
 })
 
+test('新旧客户端都兼容：同时监听 agent/request-error 与 agent/request-finish', () => {
+  const { handlers } = makeEngine()
+  assert.equal(handlers.has('agent/request-error'), true)
+  assert.equal(handlers.has('agent/request-finish'), true)
+})
+
+test('溢出恢复（request-finish）：失败原因是超窗且 surface 前进就 retry', async () => {
+  const { engine, handlers } = makeEngine()
+  let generation = 0
+  const session = {
+    requestHeader: () => ({ config: { provider: 'a', model: 'b' } }),
+    surface: { get replaceGeneration() { return generation } },
+  }
+  const agent = { session }
+  engine.compactIfNeeded = async () => { generation += 1; return result }
+  const out = await handlers.get('agent/request-finish')(
+    { agent, reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } }, signal },
+    () => ({ kind: 'next' }),
+  )
+  assert.deepEqual(out, { kind: 'retry' })
+  assert.equal(engine.overflowRetries.get(agent), 1)
+})
+
+test('request-finish：成功请求和非超窗错误不压缩，直接交给 next', async () => {
+  const { engine, handlers } = makeEngine()
+  const session = {
+    requestHeader: () => ({ config: { provider: 'a', model: 'b' } }),
+    surface: { replaceGeneration: 0 },
+  }
+  const agent = { session }
+  let calls = 0
+  engine.compactIfNeeded = async () => { calls += 1; return result }
+  const next = () => ({ kind: 'next' })
+  const stop = await handlers.get('agent/request-finish')({ agent, reason: { kind: 'stop' }, signal }, next)
+  const other = await handlers.get('agent/request-finish')({ agent, reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } }, signal }, next)
+  const aborted = await handlers.get('agent/request-finish')({ agent, reason: { kind: 'aborted', failure: { code: 'ABORTED' } }, signal }, next)
+  assert.deepEqual(stop, { kind: 'next' })
+  assert.deepEqual(other, { kind: 'next' })
+  assert.deepEqual(aborted, { kind: 'next' })
+  assert.equal(calls, 0)
+})
+
 test('投影配置：engine 已弃用；nearShare 只在 event 策略下有含义，比例与单行封顶照常生效', () => {
   // 1.3.0 起 engine 不再参与投影；旧配置不能报错，也不能悄悄改变输出。
   // 1.5.0 起 nearShare 恢复含义：只在 strategy=event 下当近段份额用（legacy 仍忽略）。

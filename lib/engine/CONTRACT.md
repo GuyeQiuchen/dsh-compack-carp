@@ -20,8 +20,8 @@
 | `estimate` | `(text) => number` | token 估算 |
 | `factCap` / `keywordCap` | number | 单行上限，0 = 不裁 |
 | `farShare` | number | 远段预算上限（仍生效） |
-| `engine` | — | **已弃用**：接受但不生效，只提示一次 |
-| `strategy` | `legacy` | 压缩策略：`legacy`（默认，行为同 1.4.3）/ `event`（三段定长 FIFO） |
+| `engine` | — | **已弃用**：接受但不生效（无运行效果，也不再打印提示） |
+| `strategy` | `legacy` | 压缩策略：`legacy`（默认，块投影同 1.4.3；旧逐块指针会按前沿归并成一条界桩）/ `event`（三段定长 FIFO，同样启用界桩） |
 | `nearShare` | `0.79` | **仅 event 生效**：近段原文占 target 的比例（legacy 下忽略） |
 | `midShare` | `0.15` | **仅 event 生效**：中段事件占 target 的比例 |
 | `keywordShare` | `0.05` | **仅 event 生效**：关键词占 target 的比例；三者之和必须 ≤ 1 |

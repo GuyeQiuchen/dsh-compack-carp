@@ -1,5 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readToolOutput } from '../lib/tool-archive.js'
 import { KNOWN_SESSION_EVENT_TYPES, checkSessionLog } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
@@ -426,32 +430,39 @@ function makeTurnSession() {
   return session
 }
 
-test('同一 turn 二次 turn-stopping 不被跳过；turn/end 清理起点', () => {
-  const session = makeTurnSession()
-  const engine = Object.create(FishLinearEngine.prototype)
-  engine.toolPruneConfig = resolveToolPruneConfig({ mode: 'shadow' })
-  engine._toolPruneTurnStart = new Map()
-  const calls = []
-  engine._runToolPruneTurn = (...args) => calls.push(args)
-  const handlers = {}
-  const ctx = {
-    effect(fn) { fn() },
-    on(name, fn) { handlers[name] = fn; return () => {} },
+test('小切钩子改挂 tools/post-execute，不再挂 agent/turn-stopping', async () => {
+  const originalHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'jiyu-post-exec-'))
+  try {
+    const engine = Object.create(FishLinearEngine.prototype)
+    engine.toolPruneConfig = resolveToolPruneConfig({ mode: 'on', strategy: 'legacy' })
+    const handlers = {}
+    const ctx = {
+      effect(fn) { return fn() },
+      on(name, fn) { handlers[name] = fn; return () => {} },
+    }
+    engine._installToolPrune(ctx)
+    assert.equal(typeof handlers['tools/post-execute'], 'function')
+    assert.equal(handlers['agent/turn-stopping'], undefined)
+    assert.equal(handlers['session/event'], undefined)
+
+    const big = Array.from({ length: 40 }, (_, i) => `line ${i} ${'x'.repeat(80)}`).join('\n')
+    const next = async () => ({ kind: 'accept', content: [{ type: 'text', text: big }] })
+    const out = await handlers['tools/post-execute'](
+      { name: 'bash', arguments: { command: 'cat big.log' }, agent: { session: { id: 's1' } } },
+      { isError: false, content: [{ type: 'text', text: big }] },
+      next,
+    )
+    assert.match(out.content[0].text, /^\[已卸载\] bash/)
+    assert.match(out.content[0].text, /回查：jiyu_recall id=t-/)
+    const id = /jiyu_recall id=([A-Za-z0-9._-]+)/.exec(out.content[0].text)?.[1]
+    assert.ok(id, '预览必须带归档 id')
+    const archived = readToolOutput({ id, sessionId: 's1' })
+    assert.equal(archived?.text, big, '原文必须落盘且可按 id 取回')
+  } finally {
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
   }
-  engine._installToolPrune(ctx)
-  handlers['session/event'](session, { type: 'turn/start', seq: 0 })
-  const payload = { agent: { session }, turn: 1 }
-  handlers['agent/turn-stopping'](payload)
-  assert.equal(calls.length, 1)
-
-  session.append('assistant/message', assistantCall('c2').data, { surfaceOp: 'append' })
-  session.append('tool/result', toolResult(99, 'y'.repeat(12000), { toolCallId: 'c2' }).data, { surfaceOp: 'append' })
-  handlers['agent/turn-stopping'](payload)
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1][2].fromSeq, 0)
-
-  handlers['session/event'](session, { type: 'turn/end' })
-  assert.equal(engine._toolPruneTurnStart.has('s'), false)
 })
 
 test('同一 turn 第二次收尾只处理新增结果，不重复切已替换的 seq', () => {

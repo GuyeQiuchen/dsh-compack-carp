@@ -87,6 +87,29 @@ test('写入：小切开关写进 toolPrune.mode（没有 toolPrune 块时新建
   assert.equal(back.values.minTokens, 2000)
 })
 
+test('面板小切阈值同步：immediateMinTokens / immediateMinSavedRatio / preview 可读写', async () => {
+  const file = setup()
+  const { writeSettings, readSettings } = await import('../lib/tuner.js')
+  const out = await writeSettings({ immediateMinTokens: 120, immediateMinSavedRatio: 0.3, preview: false })
+  assert.equal(out.ok, true, out.reason)
+  const text = readFileSync(file, 'utf8')
+  assert.match(text, /immediateMinTokens: 120/)
+  assert.match(text, /immediateMinSavedRatio: 0\.3/)
+  assert.match(text, /preview: false/)
+  const back = await readSettings()
+  assert.equal(back.values.immediateMinTokens, 120)
+  assert.equal(back.values.immediateMinSavedRatio, 0.3)
+  assert.equal(back.values.preview, false)
+
+  const html = readFileSync(new URL('../settings.html', import.meta.url), 'utf8')
+  for (const id of ['immediateMinTokens', 'immediateMinSavedRatio', 'preview']) {
+    assert.ok(html.includes(`id="${id}"`), `面板缺少 ${id}`)
+  }
+  assert.ok(!html.includes('eventModeMinTokens'), '旧整回合一刀门槛不应再出现在面板')
+  assert.ok(!html.includes('id="placeholder"'), '旧占位样式不应再出现在面板')
+  assert.ok(!html.includes('id="minTokens"'), '旧回合末门槛不应再出现在面板')
+})
+
 test('读：没有 toolPrune 块时用引擎默认值（on / 1500 / 6000 / 3000）', async () => {
   setup()
   const { readSettings } = await import('../lib/tuner.js')
