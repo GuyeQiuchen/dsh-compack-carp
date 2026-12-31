@@ -143,26 +143,7 @@ dsh plugin --profile web add dsh-compack-carp
 - 检查点取回指南改为真实注册的工具名与参数；界面标题改为「线性投影压缩」，图标同步更新。
 - 细节见 [docs/CHANGES-1.5.9-OC.md](docs/CHANGES-1.5.9-OC.md)。
 
-**1.5.9-next（2026-12-27）**
-
-- 主压缩精简回纯规则确定性投影，删除旧的额外策略选择和附加模型辅助链路。
-- 主压缩降级链改为逐级处理：近段 → 事实 → 关键词 → 界桩；关键词溢出后按连续旧区间合并成界桩，不再生成逐块指针。
-- 调参面板显示名统一为「线性投影压缩」。
-- 细节见 [docs/CHANGES-1.5.9-next.md](docs/CHANGES-1.5.9-next.md)。
-
-**1.5.8-next（2026-12-25）**
-
-- 小切时机从 `agent/turn-stopping` 改为 `tools/post-execute`，legacy/event 都逐条监控：≥200 token 且替换后至少省 25% 才替换为 `[已卸载]` 短预览；附带图片的结果仍走工具白名单并保留非文本块。
-- 检查点头部新增 `[上下文目录]`；新增按回合/用户块计算的当前任务保护，预算淘汰和界桩不能折走当前任务。
-- 细节见 [docs/CHANGES-1.5.8-next.md](docs/CHANGES-1.5.8-next.md)。
-
-**1.5.7（2026-12-18）**
-
-- 事件策略继承两行事实时保留 `↑『助手』` 行和完整 seq 范围，不再丢失助手内容。
-- 默认事实行预算对齐：用户标题 40 字、助手起手 80 字、`factCap` 140 token；旧默认值会把两行事实截短。
-- 细节见 [docs/CHANGES-1.5.7.md](docs/CHANGES-1.5.7.md)。
-
-历史变更（1.5.6 及更早）收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
+历史变更收在 [docs/CHANGES.md](docs/CHANGES.md)，逐版细节在 `docs/CHANGES-<版本>.md`。
 
 ## 开发与测试
 
