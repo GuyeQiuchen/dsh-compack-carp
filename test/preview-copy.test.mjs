@@ -108,3 +108,44 @@ test('预览预算有默认和配置入口', () => {
   assert.equal(resolveToolPruneConfig({ previewMaxTokens: 420 }).previewMaxTokens, 420)
   assert.equal(resolveToolPruneConfig({ previewMaxTokens: 0 }).previewMaxTokens, 900)
 })
+
+test('预览：grep 兼容 DSH 截断头 Found N of M matches 和尾部提示，不把提示当文件名', () => {
+  const text = [
+    'Found 2 of 20 matches', '',
+    'C:\\demo\\a.js', 'Line 3: const x = 1', 'Line 9: const y = 2', '',
+    '(Full grep result stored at: C:\\tmp\\grep-123.txt)',
+  ].join('\n')
+  const out = previewText(candidate('grep', text), config)
+  assert.match(out, /^\[已卸载\] grep · 原 \d+ tokens · 命中 20 处（原文保留 2 处）/)
+  assert.match(out, /文件：C:\\demo\\a\.js/)
+  assert.match(out, /^L3 const x = 1$/m)
+  assert.match(out, /^L9 const y = 2$/m)
+  assert.doesNotMatch(out, /Full grep result|grep-123\.txt/, '尾部提示不是命中内容或文件名')
+  assert.match(out, /未展示：命中行的完整上下文/, '没有截断长行时不能误称“长行余文”')
+  assert.match(out, /query=<关键词>/)
+})
+
+test('预览：previewText 的单条预览预算可被调用方收紧，覆盖全局配置', () => {
+  const hits = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}: ${'内容'.repeat(80)}`)
+  const text = ['Found 30 matches', '', 'C:\\demo\\mid.txt', ...hits].join('\n')
+  const out = previewText(candidate('grep', text, { previewMaxTokens: 260 }), { ...config, previewMaxTokens: 900 })
+  assert.ok(tok(out) <= 260, `预览 ${tok(out)} 应不超过单条预算 260`)
+  assert.match(out, /未列出：其余 \d+ 处命中/)
+})
+
+test('预览：源码只给了读取窗口时，头部同时标出本段行数和全文总行数', () => {
+  const code = Array.from({ length: 5 }, (_, i) => (i === 0 ? 'export function demo() {' : `  const v${i} = ${i};`))
+  const text = `<path>C:\\demo\\window.ts</path>\n<content>\n${code.map((line, i) => `${i + 1}: ${line}`).join('\n')}\n(Showing lines 1-5 of 40. Use offset=6 to continue.)\n</content>`
+  const out = previewText(candidate('read', text), config)
+  assert.match(out, /^\[已卸载\] read · 原 [\d,]+ tokens · 本段 5 行 \/ 全文 40 行/)
+  assert.match(out, /（全文 40 行）/)
+})
+
+test('预览：JSON 里的 null 形状显示为 null，不冒充 object(0 keys)', () => {
+  const text = JSON.stringify({ name: 'demo', missing: null, items: [null, { id: 1 }] })
+  const out = previewText(candidate('read', text), config)
+  assert.match(out, /^\[已卸载\] read · 原 [\d,]+ tokens · JSON object\(3 keys\)/)
+  assert.match(out, /missing: null/)
+  assert.doesNotMatch(out, /missing: object/)
+  assert.match(out, /items: array\(2\)/)
+})

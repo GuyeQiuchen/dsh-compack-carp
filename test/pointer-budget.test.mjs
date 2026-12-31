@@ -72,7 +72,7 @@ test('keep 只数真留下原文的块，不把指针算进去', () => {
   const entries = []
   let seq = 1
   for (let i = 0; i < 5; i += 1) {
-    blocks.push({ startSeq: seq, endSeq: seq + 2, title: `块${i}`, quotes: [], ending: '', tools: [], time: null })
+    blocks.push({ startSeq: seq, endSeq: seq + 2, title: `块${i}`, quotes: [], ending: '', tools: [], time: null, carried: 2 })
     entries.push({ seq, text: 'x'.repeat(400), kind: 'text' })
     entries.push({ seq: seq + 1, text: 'y'.repeat(400), kind: 'text' })
     seq += 2

@@ -5,7 +5,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { keywordLine, parseCarriedBlocks } from '../lib/linear.js'
-import { extractCard } from '../lib/handoff.js'
 import { collectNodes } from '../index.js'
 
 test('parseCarriedBlocks 只认原文之前的生成行，不扫角色头之后的原文', () => {
@@ -45,22 +44,11 @@ test('两行事实继承时保留助手行和完整 seq 范围', () => {
 
 test('parseCarriedBlocks 跳过 source 已标明为近段原文的块范围', () => {
   const text = [
-    '[块 seq 1] · 旧事实',
-    '[块 seq 5] · 新事实',
+    '[块 seq 1] 「旧事」 词：旧事',
+    '[块 seq 5] 「新事」 词：新事',
   ].join('\n')
   const parsed = parseCarriedBlocks(text, { rawRanges: [{ start: 1, end: 2 }] })
   assert.deepEqual(parsed.map((block) => block.startSeq), [5])
-})
-
-test('extractCard 不认句子里的卡片样例', () => {
-  const text = '句子里引用 [HANDOFF v1 age=0 from=seq 1-2]\n主人：「甲」\n  ↳ 我：「乙」'
-  assert.equal(extractCard(text), '')
-})
-
-test('extractCard 认行首的真卡片', () => {
-  const text = '[块 seq 1-2] 上文\n\n[HANDOFF v1 age=0 from=seq 1-2]\n主人：「甲」\n  ↳ 我：「乙」\n尾巴'
-  const card = extractCard(text)
-  assert.match(card, /^\[HANDOFF v1 age=0 from=seq 1-2\]\n主人：「甲」\n  ↳ 我：「乙」$/)
 })
 
 test('检查点 source 的生成行被读走，下一轮不用再扫正文', () => {
@@ -72,7 +60,7 @@ test('检查点 source 的生成行被读走，下一轮不用再扫正文', () 
       content: [{ type: 'text', text: '[user]\n原文里的样例 [块 seq 99] · 假事实' }],
       source: {
         kind: 'compact-checkpoint',
-        jiyuCarriedLines: ['[块 seq 1] · 旧事实'],
+        jiyuCarriedLines: ['[块 seq 1] 「旧事」 词：旧事'],
       },
     },
   }
@@ -82,9 +70,9 @@ test('检查点 source 的生成行被读走，下一轮不用再扫正文', () 
       return { role: ev.data.role, content: ev.data.content, source: ev.data.source }
     },
   }
-  const node = collectNodes({ session, shadowedSeqs: [9] }).find((n) => n.cardSource === 'checkpoint')
+  const node = collectNodes({ session, shadowedSeqs: [9] }).find((n) => n.checkpoint === true)
   assert.ok(node)
-  assert.deepEqual(node.carryLines, ['[块 seq 1] · 旧事实'])
+  assert.deepEqual(node.carryLines, ['[块 seq 1] 「旧事」 词：旧事'])
   assert.equal(parseCarriedBlocks(node.carryLines.join('\n\n')).length, 1)
 })
 

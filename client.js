@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
         },
       },
       h('iframe', {
-        title: 'dsh-compack-carp 调参',
+        title: '线性投影压缩',
         src: '/dsh-compack-carp/settings.html',
         style: {
           display: 'block',
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
           name: 'sidebar.panellist',
           id: PANEL_ID,
           order: 22,
-          label: 'dsh-compack-carp',
+          label: '线性投影压缩',
         }, JiyuGlyph))
         // 点图标后主区显示的内容：槽名 main，key 与上面的 id 相同。
         ctx.slots.inject('main', () => ctx.slots.register({

@@ -179,13 +179,10 @@ test('1.5.8-next 集成：compile 首条插入上下文目录，活跃块在压�
     const engine = Object.create(FishLinearEngine.prototype)
     engine.ctx = { get: () => undefined, logger: { warn() {}, info() {}, debug() {}, error() {} } }
     engine.config = resolveConfig({
-      strategy: 'legacy',
       checkpointCap: 2000,
       thresholdRatio: 0.1,
       contextDirectory: { mode: 'on', maxRows: 5 },
       activeProtection: { mode: 'on', turns: 1 },
-      blockSummary: { mode: 'off' },
-      handoff: { mode: 'off' },
       toolPrune: { mode: 'off' },
     })
     engine.toolPruneConfig = { mode: 'off' }
@@ -281,6 +278,23 @@ test('1.5.8-next 即时小切：低于 200 token 不处理，节省不足 25% �
   assert.equal(thinSave.changed, false)
   assert.equal(thinSave.reason, 'insufficient-savings')
   assert.ok(thinSave.savedRatio < 0.25)
+})
+
+test('1.5.9-next 即时小切：预览预算自动收紧到满足 25% 门槛，不因预览过长整条跳过', () => {
+  const hits = Array.from({ length: 10 }, (_, index) => `Line ${index + 1}: ${'code-'.repeat(25)}`)
+  const text = ['Found 10 matches', '', 'C:\\demo\\big.js', ...hits].join('\n')
+  const out = pruneToolResultImmediate({
+    toolName: 'grep',
+    content: [{ type: 'text', text }],
+    exitCode: 0,
+    config: { mode: 'on', strategy: 'legacy', previewMaxTokens: 900 },
+  })
+  assert.equal(out.changed, true, out.reason)
+  assert.ok(out.tokens >= 200)
+  assert.ok(out.savedRatio >= 0.25)
+  assert.ok(out.outputTokens <= Math.floor(out.tokens * 0.75), '预览必须落在满足 25% 节省门槛的预算内')
+  assert.match(out.replacementText, /^\[已卸载\] grep/)
+  assert.match(out.replacementText, /未列出：其余 \d+ 处命中/)
 })
 
 test('1.5.8-next 即时小切：event 模式逐条处理，legacy 仍跳过失败/非零退出', () => {

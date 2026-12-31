@@ -21,9 +21,3 @@ test('再次继承关键词时沿用的旧原行也只留一层引号', () => {
     assert.equal(carriedLineOf(again), rendered)
   }
 })
-
-test('不带引号的事实行原样继承', () => {
-  const line = '[块 seq 1-2] · 旧事实'
-  const [block] = parseCarriedBlocks(line)
-  assert.equal(carriedLineOf(block), line)
-})

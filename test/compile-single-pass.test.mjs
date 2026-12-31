@@ -23,8 +23,6 @@ test('成功路径不调用基类 compile，只走放宽后的一次投影', asy
     const engine = Object.create(FishLinearEngine.prototype)
     engine.ctx = { get: () => undefined, logger: { warn() {}, info() {}, debug() {}, error() {} } }
     engine.config = resolveConfig({
-      strategy: 'event',
-      handoff: { mode: 'off' },
       toolPrune: { mode: 'off' },
       checkpointCap: 20000,
     })
@@ -49,7 +47,6 @@ test('成功路径不调用基类 compile，只走放宽后的一次投影', asy
     const out = await engine.compile({ session, shadowedSeqs: events.map((event) => event.seq), shadowedTokenCount: 20000 })
     assert.equal(baseCalls, 0, '成功路径不该再调基类 compile')
     assert.ok(Array.isArray(out.entries) && out.entries.length > 0)
-    assert.equal(out.linear?.strategy, 'event')
   } finally {
     DefaultEngine.prototype.compile = originalCompile
     if (originalHome === undefined) delete process.env.DSH_HOME

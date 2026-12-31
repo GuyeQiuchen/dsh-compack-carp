@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<title>dsh-compack-carp 调参</title>
+<title>线性投影压缩</title>
 <style>
   /* 深浅两套都由 JS 从父页面底色推导后覆盖；这里的值只是兜底 */
   :root {
@@ -50,29 +50,14 @@
 </style>
 </head>
 <body>
-<h1>dsh-compack-carp 调参</h1>
-<div class="sub">写进 profile 的 cordis.patch.yml，<b>存完要重启 DSH 才生效</b>。原文件会先备份成 .bak-tuner-时间戳。</div>
+  <h1>线性投影压缩</h1>
+<div class="sub">写进 profile 的 cordis.patch.yml，<b>保存后自动热加载，无需重启 DSH</b>。原文件会先备份成 .bak-tuner-时间戳。</div>
 <div class="sub" id="themeInfo"></div>
 
 <div class="card">
   <h2>压缩策略</h2>
-  <div class="row"><label>模式</label>
-    <div class="ctl"><select id="mode">
-      <option value="window">小窗口优先（旧策略）</option>
-      <option value="rules">长记忆优先（不用模型）</option>
-      <option value="model">长记忆优先（用模型）</option>
-    </select></div>
-    <span class="hint" id="modeHint"></span>
-  </div>
+  <div class="sub">固定使用「长记忆优先（不用模型）」。</div>
   <div class="eff" id="effective"></div>
-</div>
-
-<div class="card" id="blockSummaryCard">
-  <h2>长记忆优先·用模型（块摘要）</h2>
-  <div class="row"><label>provider / model</label>
-    <div class="ctl"><input id="blockSummaryProvider" type="text" placeholder="provider"><input id="blockSummaryModel" type="text" placeholder="model"></div>
-    <span class="hint">两格都留空 = 沿用 H 卡片那对，一般不用填</span>
-  </div>
 </div>
 
 <div class="card">
@@ -102,7 +87,7 @@
       <option value="legacy">旧策略小切（工具白名单 + 失败保护）</option>
       <option value="event">长记忆小切（普通文本免白名单，图片仍过白名单）</option>
     </select><span class="badge" id="scopeBadge"></span></div>
-    <span class="hint">两种可以混搭：压缩用长记忆优先，小切照样能用旧策略；每条工具结果在返回后、下次请求前单独判断</span>
+    <span class="hint">两种可以混搭：压缩走线性投影，小切照样能用旧策略；每条工具结果在返回后、下次请求前单独判断</span>
   </div>
   <div class="row" data-scope="shared"><label>最小 token immediateMinTokens</label>
     <div class="ctl"><input id="immediateMinTokens" type="number" min="1" step="10"></div>
@@ -114,33 +99,15 @@
   </div>
   <div class="row" data-scope="shared"><label>短预览 preview</label>
     <div class="ctl"><input id="preview" type="checkbox"></div>
-    <span class="hint">开启时换成 [已卸载] + 开头/结尾短预览；关闭则换短指针。原文会先归档，预览带 jiyu_recall id=… 可读回</span>
+    <span class="hint">开启时按输出类型生成结构短预览（代码留声明索引、搜索留命中位置、JSON 留字段形状、普通文本留头尾）；关闭则换短指针。原文会先归档，预览带 jiyu_recall id=… 可读回</span>
+  </div>
+  <div class="row" data-scope="shared"><label>预览上限 previewMaxTokens</label>
+    <div class="ctl"><input id="previewMaxTokens" type="number" min="1" step="50"></div>
+    <span class="hint">单条短预览最多占多少 token（默认 900）；即时小切还会按“至少省 25%”自动收紧本次预算</span>
   </div>
   <div class="row" data-scope="legacy"><label>取消整条跳过名单</label>
     <div class="ctl"><input id="protectedCommandsEmpty" type="checkbox"></div>
     <span class="hint">勾上 = 没有例外（legacy 命令保护；归档写入失败或节省不足会自动跳过本次卸载）</span>
-  </div>
-</div>
-
-<div class="card">
-  <h2>H 卡片 handoff</h2>
-  <div class="row"><label>模式 mode</label>
-    <div class="ctl"><select id="handoffMode"><option value="off">off 关</option><option value="on">on 生成并注入</option></select></div>
-  </div>
-  <div class="row"><label>额度 maxTokens</label>
-    <div class="ctl"><input id="handoffMaxTokens" type="number" min="200" step="100"></div>
-    <span class="hint">单次卡片最多挑多少 token 原话；预留按它算</span>
-  </div>
-  <div class="row"><label>下限 minTargetTokens</label>
-    <div class="ctl"><input id="handoffMinTargetTokens" type="number" min="0" step="1024"></div>
-    <span class="hint">压缩目标低于它就跳过出卡</span>
-  </div>
-  <div class="row"><label>provider</label>
-    <div class="ctl"><input id="handoffProvider" type="text"></div>
-    <span class="hint">"长记忆优先（用模型）"也用它（除非块摘要里单独填了）</span>
-  </div>
-  <div class="row"><label>model</label>
-    <div class="ctl"><input id="handoffModel" type="text"></div>
   </div>
 </div>
 
@@ -151,15 +118,9 @@
 </div>
 
 <script>
-const FIELDS = ['mode','blockSummaryProvider','blockSummaryModel','thresholdRatio','retainTurns','retainTokens',
-  'toolPruneMode','toolPruneStrategy','immediateMinTokens','immediateMinSavedRatio','preview','protectedCommandsEmpty',
-  'handoffMode','handoffMaxTokens','handoffMinTargetTokens','handoffProvider','handoffModel'];
-const HINTS = {
-  window: '旧策略：近段吃满，更早的直接跳关键词。零模型调用',
-  rules: '近段原文 + 中间两行事实 + 关键词，每次只降一级。零模型调用',
-  model: '跟"不用模型"一样，只是中间那行事实由模型写成一段话。压缩会慢十几秒',
-};
-const SHARED_ONLY = ['immediateMinTokens','immediateMinSavedRatio','preview'];
+const FIELDS = ['thresholdRatio','retainTurns','retainTokens',
+  'toolPruneMode','toolPruneStrategy','immediateMinTokens','immediateMinSavedRatio','preview','previewMaxTokens','protectedCommandsEmpty'];
+const SHARED_ONLY = ['immediateMinTokens','immediateMinSavedRatio','preview','previewMaxTokens'];
 const EVENT_ONLY = [];
 const LEGACY_ONLY = ['protectedCommandsEmpty'];
 const ALL_SCOPED = [...SHARED_ONLY, ...EVENT_ONLY, ...LEGACY_ONLY];
@@ -167,8 +128,6 @@ const ALL_SCOPED = [...SHARED_ONLY, ...EVENT_ONLY, ...LEGACY_ONLY];
 const msg = document.getElementById('msg');
 const effBox = document.getElementById('effective');
 function say(text, kind) { msg.textContent = text; msg.className = kind || ''; }
-function hint() { document.getElementById('modeHint').textContent = HINTS[document.getElementById('mode').value] || ''; }
-
 // ── 按小切模式分组显隐（1.5.8-next：逐条即时小切；旧整回合阈值/占位已移除）────
 function applyScope() {
   const on = document.getElementById('toolPruneMode').value !== 'off';
@@ -188,8 +147,6 @@ function applyScope() {
   }
   const badge = document.getElementById('scopeBadge');
   badge.textContent = on ? (event ? '当前显示：长记忆小切' : '当前显示：旧策略小切') : '小切已关';
-  const bs = document.getElementById('blockSummaryCard');
-  if (bs) bs.style.display = document.getElementById('mode').value === 'model' ? '' : 'none';
   return hidden;
 }
 
@@ -260,16 +217,13 @@ function applyTheme() {
   if (new URLSearchParams(location.search).get('debug') === '1') document.body.classList.add('debug');
 }
 
-const STRATEGY_LABEL = { legacy: '小窗口优先（旧策略）', event: '长记忆优先' };
 function showEffective(e) {
   if (!e) { effBox.textContent = '当前生效值：还没有压缩报告（跑一次压缩后这里会显示）'; return }
   const parts = [`最近压缩 ${e.at || '?'}`];
-  parts.push('压缩 ' + (STRATEGY_LABEL[e.strategy] || e.strategy || '?'));
   if (e.before && e.after) parts.push(`${e.before.toLocaleString()} → ${e.after.toLocaleString()} token（${(e.ratio ? e.ratio * 100 : 0).toFixed(1)}%）`);
   if (e.tierTokens) parts.push(`原文 ${e.tierTokens.raw} / 事实 ${e.tierTokens.fact} / 关键词 ${e.tierTokens.keyword}`);
   if (e.demotions) parts.push(`降级 继承 ${e.demotions.carried} → 事实 ${e.demotions.asFact} / 关键词 ${e.demotions.asKeyword} / 出局 ${e.demotions.evicted}`);
   if (e.filteredToolResults) parts.push(`小切 ${e.filteredToolResults.dropped} 条`);
-  if (e.cards) parts.push(`卡片 live ${e.cards.live} / paid ${e.cards.paid}`);
   effBox.textContent = '当前生效值：' + parts.join(' · ');
 }
 
@@ -286,7 +240,6 @@ async function load() {
     else el.value = v === undefined || v === null ? '' : v;
   }
   showEffective(data.effective);
-  hint();
   applyScope();
   say('已读取：' + data.file, 'ok');
 }
@@ -304,13 +257,12 @@ async function save() {
   const r = await fetch('settings.json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(values) });
   const data = await r.json();
   if (!data.ok) { say('保存失败：' + data.reason, 'err'); return; }
-  say('已写入，重启 DSH 生效。备份：' + (data.backup || '').split(/[\\/]/u).pop(), 'ok');
+  say('已写入，配置已加载。备份：' + (data.backup || '').split(/[\\/]/u).pop(), 'ok');
 }
 
 applyTheme();
 document.getElementById('save').addEventListener('click', save);
 document.getElementById('reload').addEventListener('click', load);
-document.getElementById('mode').addEventListener('change', () => { hint(); applyScope(); });
 document.getElementById('toolPruneMode').addEventListener('change', applyScope);
 document.getElementById('toolPruneStrategy').addEventListener('change', applyScope);
 load();

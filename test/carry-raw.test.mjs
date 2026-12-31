@@ -47,7 +47,7 @@ function fixture() {
       type: 'user/message',
       data: {
         role: 'user',
-        content: [{ type: 'text', text: '上一轮检查点：这里只该用来读卡片，不该当原文' }],
+        content: [{ type: 'text', text: '上一轮检查点：正文不该当原文' }],
         source: {
           kind: 'compact-checkpoint',
           jiyuRawBlocks: [{ start: 1, end: 2 }, { start: 3, end: 4 }],
@@ -60,7 +60,7 @@ function fixture() {
   return { session, prepared }
 }
 
-test('检查点 source 写的是近段原文块范围：只收 nearRawBlocks，legacy 不写', () => {
+test('检查点 source 写的是近段原文块范围：只收 nearRawBlocks', () => {
   const projected = {
     stats: {
       nearRawBlocks: [
@@ -73,13 +73,12 @@ test('检查点 source 写的是近段原文块范围：只收 nearRawBlocks，l
       ],
     },
   }
-  assert.deepEqual(checkpointRawBlocks('event', projected), [{ start: 13, end: 15 }, { start: 20, end: 20 }])
-  assert.deepEqual(checkpointRawBlocks('legacy', projected), [])
+  assert.deepEqual(checkpointRawBlocks(projected), [{ start: 13, end: 15 }, { start: 20, end: 20 }])
 })
 
 test('下一轮从检查点 source 读到原文块范围', () => {
   const { prepared } = fixture()
-  const checkpoint = collectNodes(prepared).find((node) => node.cardSource === 'checkpoint')
+  const checkpoint = collectNodes(prepared).find((node) => node.checkpoint === true)
   assert.ok(checkpoint, '应该认出检查点节点')
   assert.deepEqual(checkpoint.carryRawBlocks, [{ start: 1, end: 2 }, { start: 3, end: 4 }])
 })
@@ -98,62 +97,6 @@ test('按 source 范围重建原文块：block 是 carried=0，entry 是原话�
   assert.ok(raw.entries.some((entry) => String(entry.text).includes('旧问题一')))
   assert.ok(raw.entries.some((entry) => String(entry.text).includes('旧回答二')))
   assert.ok(!raw.entries.some((entry) => String(entry.text).includes('上一轮检查点')))
-})
-
-test('nearRawBlocks 不把只剩检查点指针的卡片块算成近段原文', () => {
-  const blocks = [
-    {
-      startSeq: 5,
-      endSeq: 6,
-      title: '',
-      opening: '',
-      ending: '',
-      text: '',
-      time: '',
-      count: 1,
-      quotes: [],
-      tools: [],
-      notes: [],
-      cards: ['[HANDOFF v1 age=1 from=seq 5-6]\n主人：「旧」'],
-      checkpointCard: true,
-    },
-    {
-      startSeq: 10,
-      endSeq: 12,
-      title: '新问题',
-      opening: '新回答',
-      ending: '新回答',
-      text: '新问题\n新回答',
-      time: '',
-      count: 2,
-      quotes: ['新问题'],
-      tools: [],
-      notes: [],
-      cards: [],
-    },
-  ]
-  const entries = [
-    { seq: 5, kind: 'checkpoint', text: '旧检查点正文，应该折成指针' },
-    { seq: 10, kind: 'user', text: '[user]\n新问题' },
-    { seq: 11, kind: 'assistant', text: '[assistant]\n新回答' },
-  ]
-  const out = projectRegion({
-    entries,
-    blocks,
-    targetTokens: 10000,
-    estimate,
-    nearBlocks: 10,
-    farWords: 6,
-    farShare: 0.15,
-    factCap: 60,
-    keywordCap: 24,
-    strategy: 'event',
-    nearShare: 0.79,
-    midShare: 0.15,
-    keywordShare: 0.05,
-  })
-  assert.ok(out.entries.some((entry) => String(entry.text).includes('更早的检查点')), '旧检查点仍应折成指针')
-  assert.deepEqual(out.stats.nearRawBlocks, [{ start: 10, end: 11 }], '只有真原文块能进 nearRawBlocks')
 })
 
 test('重建的近段原文在 event 投影里继续当原文，不折成指针', () => {
@@ -183,7 +126,6 @@ test('重建的近段原文在 event 投影里继续当原文，不折成指针'
     farShare: 0.15,
     factCap: 60,
     keywordCap: 24,
-    strategy: 'event',
     nearShare: 0.79,
     midShare: 0.15,
     keywordShare: 0.05,

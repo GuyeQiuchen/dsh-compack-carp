@@ -210,17 +210,13 @@ test('request-finish：成功请求和非超窗错误不压缩，直接交给 ne
   assert.equal(calls, 0)
 })
 
-test('投影配置：engine 已弃用；nearShare 只在 event 策略下有含义，比例与单行封顶照常生效', () => {
+test('投影配置：engine 已弃用；nearShare 比例与单行封顶照常生效', () => {
   // 1.3.0 起 engine 不再参与投影；旧配置不能报错，也不能悄悄改变输出。
-  // 1.5.0 起 nearShare 恢复含义：只在 strategy=event 下当近段份额用（legacy 仍忽略）。
   const c = resolveConfig({ engine: 'plan', nearShare: 0.7, farShare: 0.3, factCap: 48, keywordCap: 18 })
   assert.equal(c.engine, undefined)
-  assert.equal(c.strategy, 'legacy')
-  assert.equal(c.nearShare, 0.7, 'nearShare 要透传，event 策略才用得上')
-  const event = resolveConfig({ strategy: 'event' })
-  assert.equal(event.strategy, 'event')
-  assert.equal(event.midShare, 0.15)
-  assert.equal(event.keywordShare, 0.05)
+  assert.equal(c.nearShare, 0.7)
+  assert.equal(c.midShare, 0.15)
+  assert.equal(c.keywordShare, 0.05)
   assert.equal(c.farShare, 0.3)
   assert.equal(c.factCap, 48)
   assert.equal(c.keywordCap, 18)

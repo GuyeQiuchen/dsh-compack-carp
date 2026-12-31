@@ -25,32 +25,9 @@
       thresholdRatio: 0.5
       retainTurns: 1
       retainTokens: 16384
-      # 2026-12-06（发版定稿）：H（边界交接卡）默认关闭。
-      # 它要调一次模型挑句子，属于压缩关键路径上的一步，实测增加约 1 秒压缩延迟。
-      # 想开就把下面整段写进你的 profile patch（见 README「H 边界交接卡」一节）：
-      #   handoff:
-      #     mode: on
-      #     maxTokens: 1000
-      #     provider: <你的 provider>   # 留空 = 不猜模型，直接跳过
-      #     model: <你的 model>
-      handoff:
-        mode: off
-      # 2026-12-09：两套压缩策略，只在压缩那一刻读一次配置。
-      #   legacy（默认）= 1.4.3 行为：近段吃满、中段被挤、一次跨级折到关键词。
-      #   event        = 三段定长 FIFO：原文 79% / 事件 15% / 关键词 5%，末尾慢慢降级。
-      # 想试事件策略就把下面两行写进你的 profile patch（或临时改成 event 再重启）：
-      #   strategy: event
-      #   # 三段份额可调，默认 0.79 / 0.15 / 0.05（三者之和建议 <= 0.99，留 ~1% 给结构）
-      #   # 开了 blockSummary（模型写事件摘要）时，份额默认改成 0.69 / 0.20 / 0.10；
-      #   # 这里显式写的值仍然优先。
-      #   nearShare: 0.79
-      #   midShare: 0.15
-      #   keywordShare: 0.05
-      # 三种模式（面板上就是一个下拉）：
-      #   小窗口优先  = strategy: legacy
-      #   纯规则长记忆 = strategy: event，blockSummary 不写
-      #   调模型长记忆 = strategy: event + blockSummary: { mode: on }
-      #                  provider/model 不写就跟 handoff 用同一对
+      toolPrune:
+        immediateMinTokens: 500
+        previewMaxTokens: 2000
   # 暂缓工具单独一个 entry：宿主只给声明过的
   # 插件注入 tools，塞进引擎类里拿不到。删掉这一行 = 没有 jiyu_hold，
   # 引擎那半的暂缓判断仍能工作，只是没人能调。

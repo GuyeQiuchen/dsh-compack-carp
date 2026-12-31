@@ -1,8 +1,8 @@
 # dsh-compack-carp
 
-> English: Tiered by recency, linearly projected — verbatim near, one fact line mid, keywords far. Deterministic rules at the core, with optional model summaries to enrich detail. Summaries are not there to chase longer memory at the cost of detail; they exist to keep a limited window tidy.
+> English: Tiered by recency, linearly projected — verbatim near, one fact line mid, keywords far. Deterministic rules, no model calls.
 
-> 按时间把上下文分成三档：近段原文、中段事实、远段关键词，做线性投影压缩。确定性规则为底，可选模型摘要增强记忆细节。不为了长记忆而摘要污染细节，而是为了在有限记忆里尽量整洁。
+> 按时间把上下文分成三档：近段原文、中段事实、远段关键词，做线性投影压缩。确定性规则，不调用模型。
 
 ## 它解决什么
 
@@ -17,6 +17,8 @@
 ## 更名
 
 这个包原来叫 `dsh-fish-jiyu`（鲫鱼），从 1.5.6 起 npm 包名和 GitHub 仓库都改为 `dsh-compack-carp`。旧 npm 包已弃用；旧会话里的检查点、配置块 `compaction-jiyu` 和模型工具名 `jiyu_*` 保持原样，升级不需要重写历史。
+
+主压缩固定使用确定性的长记忆投影，不调用模型；小切保留 `legacy` / `event` 双模式。从旧版本升级时，请删掉配置文件里已废弃的压缩选项，否则加载时会报未知键。
 
 装新包前先把旧包 `dsh-fish-jiyu` 从 profile 里卸掉。两个包注册的是同一个压缩引擎条目，不能并存。
 
@@ -63,21 +65,21 @@ dsh plugin --profile web add dsh-compack-carp
 
 ## 怎么压
 
-三档按「离现在多远」重算，每次压缩都重新分配，不继承上一轮的档位：
+新块按「离现在多远」分档；上一轮的块按原档位继承，预算不够时逐级降档：
 
 ```
 近段  你：这根线接在哪                        ← 原文逐条保留
-中段  『用户』那根线到底接在哪 seq 3323       ← 事实行（没模型时两行）
+ 中段  『用户』那根线到底接在哪 seq 3323       ← 事实行（两行）
         ↑『助手』接在左上角第二个孔 seq 3324
 远段  [块 seq 9-44] 「部署脚本」 词：部署 回滚   ← 关键词行
 索引  [关键词索引] 部署→9-44,2774-2776; 脚本→…
 ```
 
-- **事实行**（中段）：没模型时两行——`『用户』你那句话（40 字预算）seq` / `↑『助手』我那句（80 字预算）seq`；有模型摘要时换成 `[块 seq a-b] · 一句话`。
-- **关键词行**（远段）：话题 + 若干关键词，词来自词表分词（`lib/data/zh-words.txt.br`，jieba 词表），不用滑窗碎片；模型模式下词数跟着合并回合数走（合并 5 回合给 5 个词）。
-- **份额**：不用模型 79 / 15 / 5，用模型 69 / 20 / 10（配置里显式写的键优先）。
-- **降级**：一块一次只降一档——原文 → 事实 → 关键词 → 界桩。掉出的块合并成一条 `[块 seq a-b] 【界桩】旧内容已折，原文按 seq 取回`，`a-b` 只增不减，下一轮直接继承，不再逐块补指针。本轮新块最多到事实行，下一轮成了继承块才允许继续降。
-- **迁移**：旧检查点里遗留的逐块指针，会在下一次压缩时把第一段旧指针连同前面的旧块合并成一条界桩；后面的零散旧指针直接丢弃，不再带进新检查点。
+- **事实行**（中段）：两行——`『用户』你那句话（40 字预览） seq` / `↑『助手』我那句（80 字预览） seq`。预览放不下时写成 `前若干字…『后 N 字已卸载』 seq N`，N 是这句预览后面还没展示的字数，按原 seq 指针可取回原文；factCap 超预算也逐行收字，不会切掉行尾的 seq 指针。
+- **关键词行**（远段）：话题 + 若干关键词，词来自词表分词（`lib/data/zh-words.txt.br`，jieba 词表），不用滑窗碎片。
+- **份额**：79 / 15 / 5。压缩固定使用确定性长记忆投影，全程不调用模型。
+- **降级**：近段原文超出预算时进事实档；事实档超出时，最旧的块降到关键词；关键词档超出时，最旧的块合并成界桩。每一步都会实际执行，不会跳过档位把原文或事实直接变成逐块指针。界桩按连续旧区间合并成 `[块 seq a-b] 【界桩】旧内容已折，原文按 seq 取回`，`a-b` 只增不减，下一轮直接继承。
+- **迁移**：旧检查点里遗留的逐块指针，会在下一次压缩时合并成界桩，不再带进新检查点。
 
 > 三档不追求「压得最小」，追求**每一档都还能认出来这段是什么**。真要细节，`seq` 一直在。
 
@@ -87,7 +89,7 @@ dsh plugin --profile web add dsh-compack-carp
 
 ```
 时机   tools/post-execute（单条工具结果返回后）
-门槛   文本 token < 200 → 不处理；处理后节省不足 25% → 跳过
+门槛   文本 token < 500 → 不处理；处理后节省不足 25% → 跳过（代码默认 200；本包 patch 设为 500）
       → 都通过才换成 [已卸载] 工具 · 退出状态 · 原 N tokens + 按输出类型保留的短预览
 模式   legacy / event 都走同一套逐条门槛：
       legacy 保持工具白名单、失败/非零退出/受保护命令保护；
@@ -100,7 +102,7 @@ dsh plugin --profile web add dsh-compack-carp
 去向   短预览在结果进入会话日志前替换；会话日志里只剩预览，原文由磁盘归档层负责
 ```
 
-短预览先认输出类型，再选保留方式。各类型默认预算 900 tokens，超出时少列同类条目并明确写还有多少条没列出：
+短预览先认输出类型，再选保留方式。本包配置下各类型预览预算为 2000 tokens（代码默认 900；`cordis.patch.yml` 设为 2000），超出时少列同类条目并明确写还有多少条没列出：
 
 - **源码**：文件路径、文件头用途、声明/类/函数签名与行号；函数体、常量原值和注释只说明未展示，不再用尾部的几个大括号凑数。
 - **grep**：保留每处命中的行号和行首摘录，单行超过 96 字只截尾；命中多到放不下时写清剩余数量。
@@ -110,38 +112,7 @@ dsh plugin --profile web add dsh-compack-carp
 
 预览的用途是让模型认出这段是什么、值不值得回查，不能替代完整阅读。源码函数体、长行余文和 JSON 的中间项没有进入上下文，需要时按 id 回查。
 
-> 小切省的是**上下文体积**，不是费用保证：被切掉的原文如果频繁回查，新增模型请求的缓存读取、未缓存输入和输出费用可能超过首次节省；它是否改善工作质量也还缺少对照结论。即时卸载不走 `agent/turn-stopping`，旧的回合末『已切』/『QAQ』整批逻辑不再由钩子触发（相关辅助函数仅保留作兼容与回归测试）。归档文件不会自动清理，确认不再需要后可手动删除对应 `tool-out` 目录。
-
-## H 边界交接卡（可选，默认关闭）
-
-压缩本身不需要模型，所以这项是可选件：每次压缩把即将折掉的近段原文交给模型，挑出最要紧的几句原话，写成一张带 `seq` 的卡片放进新检查点。
-
-卡片跟着段落走，四个阶段一步步退，在掉出界桩之前始终保留完整文本：
-
-```
-原文+  卡在原文里
-事实+  段落降成事实行，卡整张附在后面（age 1）
-关键词+ 再降一级，卡继续跟着（age 2）
-被折叠  段落变成界桩，卡随之消失
-```
-
-开启（profile patch 里，挂在 dsh-compack-carp 引擎条目下）：
-
-```yaml
-- id: compaction-jiyu
-  config:
-    handoff:
-      mode: on
-      provider: your-provider
-      model: deepseek-flash
-      maxTokens: 1200      # 单次卡片预算；预留按它算
-      ratio: 2             # 用户 : 助手
-      temperature: 0
-      timeoutMs: 12000     # 超时当没出卡，不拖住压缩
-      reasoningEffort: off # 抽取任务不需要思考
-```
-
-> 代价是多一次模型调用（压缩慢 1–2 秒），超时或不成形按「没出卡」处理，不影响压缩的执行。
+> 小切省的是**上下文体积**；即时卸载不走 `agent/turn-stopping`，旧的回合末『已切』/『QAQ』整批逻辑不再由钩子触发（相关辅助函数仅保留作兼容与回归测试）。归档文件不会自动清理，确认不再需要后可手动删除对应 `tool-out` 目录。
 
 ## 配置
 
@@ -151,23 +122,35 @@ dsh plugin --profile web add dsh-compack-carp
 | --- | --- | --- |
 | `thresholdRatio` | 0.5 | 窗口用到这个比例就压缩 |
 | `retainTurns` / `retainTokens` | 1 / 20480 | 最近几轮、多少 token 不折 |
-| `strategy` | `legacy` | `legacy` 旧策略 / `event` 长记忆优先 |
-| `nearShare` / `midShare` / `keywordShare` | 79 / 15 / 5（有摘要 69 / 20 / 10） | 三档份额 |
+| `nearShare` / `midShare` / `keywordShare` | 79 / 15 / 5 | 三档份额 |
 | `factCap` / `keywordCap` | 140 / 24 | 单行 token 上限，0 = 不裁 |
-| `blockSummary.mode` | `off` | `on` 时五回合一条事实，由模型写；`groupBlocks` 默认 5 |
 | `toolPrune.mode` | `on` | 小切开关（`shadow` 只算不写，仅供测试与诊断） |
-| `toolPrune.strategy` | 跟 `strategy` | `legacy` 保留工具白名单等保护 / `event` 普通文本豁免工具白名单 |
+| `toolPrune.strategy` | `event` | 小切双模式：`legacy` 保留工具白名单等保护 / `event` 普通文本豁免工具白名单 |
 | `toolPrune.immediateMinTokens` | 200 | 单条结果低于该 token 数不处理 |
 | `toolPrune.immediateMinSavedRatio` | 0.25 | 替换后至少比原文少 25% 才生效 |
 | `toolPrune.preview` | `true` | 换 `[已卸载]` 分类短预览；`false` 换短指针 |
 | `toolPrune.previewMaxTokens` | 900 | 源码/grep/路径:行/JSON 预览的 token 预算；超出时少列条目并标明省略数量 |
-| `handoff.mode` | `off` | H 卡片开关（`shadow` 同上，不对外） |
 
-> 默认值只有一处来源：`lib/engine/base.js` 与各模块的 `*_DEFAULTS`。面板显示的就是引擎真用的值，不另写字面量。
+> 默认值只有一处来源：`lib/engine/base.js` 与各模块的 `*_DEFAULTS`。面板显示的就是引擎真用的值，不另写字面量。包内 `cordis.patch.yml` 另显式把 `retainTokens` 设为 16384、`toolPrune.immediateMinTokens` 设为 500、`toolPrune.previewMaxTokens` 设为 2000；安装后以 patch 为准。
 
 ## 变更
 
-**1.5.8-next（2026-12-25，实验版）**
+**1.5.9-OC（2026-12-31）**
+
+- 事实行预览在截断处标注精确的「后 N 字已卸载」；`factCap` 超预算时仍保持两行，行尾 `seq` 指针不丢。
+- 修复继承块合并顺序与区间还原：不再倒序、不再假造界桩，报告与上下文目录不漏块；空块区段编译退回完整结构，事务提交不再抛错。
+- `jiyu_find` 对两行事实块返回完整区间；`jiyu_recall` 对单条超长事件按 `maxChars` 严格分页，逐页拼接不丢字。
+- 检查点取回指南改为真实注册的工具名与参数；界面标题改为「线性投影压缩」，图标同步更新。
+- 细节见 [docs/CHANGES-1.5.9-OC.md](docs/CHANGES-1.5.9-OC.md)。
+
+**1.5.9-next（2026-12-27）**
+
+- 主压缩精简回纯规则确定性投影，删除旧的额外策略选择和附加模型辅助链路。
+- 主压缩降级链改为逐级处理：近段 → 事实 → 关键词 → 界桩；关键词溢出后按连续旧区间合并成界桩，不再生成逐块指针。
+- 调参面板显示名统一为「线性投影压缩」。
+- 细节见 [docs/CHANGES-1.5.9-next.md](docs/CHANGES-1.5.9-next.md)。
+
+**1.5.8-next（2026-12-25）**
 
 - 小切时机从 `agent/turn-stopping` 改为 `tools/post-execute`，legacy/event 都逐条监控：≥200 token 且替换后至少省 25% 才替换为 `[已卸载]` 短预览；附带图片的结果仍走工具白名单并保留非文本块。
 - 检查点头部新增 `[上下文目录]`；新增按回合/用户块计算的当前任务保护，预算淘汰和界桩不能折走当前任务。
@@ -184,7 +167,7 @@ dsh plugin --profile web add dsh-compack-carp
 ## 开发与测试
 
 ```sh
-npm test                     # 全量：50 个测试文件
+npm test                     # 全量：48 个测试文件、360 个用例
 node --test test/linear.test.mjs        # 单个文件
 node --test --test-name-pattern="事实行" test/*.test.mjs   # 按用例名筛
 ```
@@ -208,7 +191,7 @@ view.js             页面路由与配置读写（settings.html / inspect.html /
 client.js           浏览器半边（宿主按约定从包根读）
 cordis.patch.yml    接管官方压缩的 bundle patch
 lib/                投影与策略：linear.js（三档）、tool-prune.js（小切）、
-                    handoff.js（H 卡）、block-summary.js（模型摘要）、segment.js（分词）
+                    segment.js（分词）
 lib/engine/         宿主适配与压缩引擎（base / region / compiler）
 lib/compiler/       检查点渲染与 token 估算
 lib/data/           zh-words.txt.br（jieba 词表，402 KB）

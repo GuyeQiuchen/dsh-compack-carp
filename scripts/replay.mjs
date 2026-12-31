@@ -13,7 +13,7 @@
  * 读的是解压后的会话日志（session.v4.jsonl）；.zstd 先 zstd -dc 出来再喂进来。
  */
 import { readFileSync } from 'node:fs'
-import { assignBlocks, projectRegion, groupBlocksForFacts, parseCarriedBlocks } from '../lib/linear.js'
+import { assignBlocks, projectRegion, parseCarriedBlocks } from '../lib/linear.js'
 
 const args = process.argv.slice(2)
 const file = args.find((arg) => !arg.startsWith('--'))
@@ -83,13 +83,12 @@ if (nodes.length === 0) {
 
 // 工具结果整条不进（和 index.js 的过滤一致）
 const entries = nodes.map((node) => ({ seq: node.seq, text: node.text, kind: node.role }))
-const blocks = groupBlocksForFacts(assignBlocks(nodes), group)
+const blocks = assignBlocks(nodes)
 const out = projectRegion({
   entries,
   blocks,
   targetTokens: target,
   estimate,
-  strategy: 'event',
   nearShare,
   midShare,
   keywordShare,
@@ -103,10 +102,10 @@ if (passes > 1) {
   const first = nodes.slice(0, split)
   const second = nodes.slice(split)
   const render = (list, carried) => {
-    const group1 = groupBlocksForFacts(assignBlocks(list), group)
+    const group1 = assignBlocks(list)
     const blocks1 = [...carried, ...group1]
     const entries1 = list.map((node) => ({ seq: node.seq, text: node.text, kind: node.role }))
-    return projectRegion({ entries: entries1, blocks: blocks1, targetTokens: target, estimate, strategy: 'event', nearShare, midShare, keywordShare })
+    return projectRegion({ entries: entries1, blocks: blocks1, targetTokens: target, estimate, nearShare, midShare, keywordShare })
   }
   const pass1 = render(first, [])
   console.log(`# 第一遍 seq ${first[0].seq}-${first[first.length - 1].seq}：${pass1.stats.mid} 条事实 / ${pass1.stats.far} 条关键词`)

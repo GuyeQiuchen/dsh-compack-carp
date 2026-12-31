@@ -14,16 +14,12 @@
   diff/测试输出也切。现在两者同等处理。
 - **关键词分档**（B6）`keywordLine` 加话题前缀后形如 `] 「话题」 词：…`，
   旧匹配 `'] 词：'` 认不出，关键词块被误标成事实行。改按"块头但不含『原文按 seq 取回』"判定。
-- **报告缺项**（D5）`TIER_REASONS` 补 `handoff: '边界交接'`，`explainTier` 返回 handoff 时
-  `reasonName` 不再为空。
 - **Windows 安装链路**（B3/B4/B7）`install.ps1` 用 `List.Insert` 代替降序切片
   （vcc 是最后一个元素时会重复）；vcc 行没有 `disabled` 字段时也能插入 `disabled: true`；
   `setup.mjs` 的自检改用 `pathToFileURL`，不再把裸 Windows 路径当 ESM 说明符。
 
 ## 没改的
 
-- `formatCard` 里 `picked.reverse()` 与注释方向相反（M4）：只影响提示词内材料顺序，
-  卡片顺序由 `formatCard` 按 seq 重排，暂不动。
 - `keepTurns` 仍是未被读取的配置项：删或实现都要改行为，留到下一版。
 
 ## 测试

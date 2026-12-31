@@ -152,7 +152,7 @@ test('投影：同一输入两次逐字节一致', () => {
   const blocks = assignBlocks(nodes)
   const entries = nodes.map((item) => ({ seq: item.seq, text: item.text, kind: 'text' }))
   const once = projectRegion({ entries, blocks, targetTokens: 12, estimate: (text) => text.length })
-  const twice = projectRegion({ entries: once.entries, blocks, targetTokens: 12, estimate: (text) => text.length })
+  const twice = projectRegion({ entries, blocks, targetTokens: 12, estimate: (text) => text.length })
   assert.deepEqual(once.entries.map((entry) => entry.text), twice.entries.map((entry) => entry.text))
 })
 
@@ -220,8 +220,9 @@ test('事实行：默认用户标题 40 字、助手起手 80 字，不提前裁
   assert.equal([...block.opening].length, 80)
   assert.equal(block.opening, `${'乙'.repeat(79)}…`)
   const [userLine, replyLine] = factLine(block, { withEnding: true }).split('\n')
-  assert.equal(userLine, `『用户』${'甲'.repeat(39)}… seq 1`)
-  assert.equal(replyLine, `  ↑『助手』${'乙'.repeat(79)}… seq 2`)
+  // 1.5.9-OC：省略号后标明「后 N 字已卸载」再跟 seq 指针；预览内容仍按 40 / 80 字取。
+  assert.equal(userLine, `『用户』${'甲'.repeat(40)}…『后 20 字已卸载』 seq 1`)
+  assert.equal(replyLine, `  ↑『助手』${'乙'.repeat(80)}…『后 21 字已卸载』 seq 2`)
 })
 
 test('事实行：默认 factCap 不会截掉 40+80 字两行及 seq', () => {

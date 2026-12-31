@@ -26,6 +26,7 @@ function makeSession(farCount) {
 
 test('被挤掉的块只有一个界桩，没有逐块指针', () => {
   const { blocks, entries } = makeSession(6)
+  for (const block of blocks.slice(0, 6)) block.carried = 2
   const out = projectRegion({ entries, blocks, targetTokens: 300, estimate })
   const boundaries = out.entries.filter((entry) => String(entry.text).includes('【界桩】'))
   assert.equal(boundaries.length, 1, '只能有一条界桩')
@@ -105,6 +106,7 @@ test('新界桩存在时不再迁移旧指针，避免把中间内容一起吸�
 
 test('旧界桩到下一轮仍然只有一条，不被重新拆成指针', () => {
   const first = makeSession(6)
+  for (const block of first.blocks.slice(0, 6)) block.carried = 2
   const firstOut = projectRegion({ entries: first.entries, blocks: first.blocks, targetTokens: 300, estimate })
   const carriedBoundary = parseCarriedBlocks(firstOut.carriedLines.join('\n\n')).find((block) => block.boundary === true)
   assert.ok(carriedBoundary, '第一轮界桩应进入 carriedLines')

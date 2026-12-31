@@ -1,50 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countBlockCards, resolveCardBudget } from '../lib/card-budget.js'
 import { FishLinearEngine, eventAt } from '../index.js'
 import { resolveConfig } from '../lib/engine/base.js'
 import { assignBlocks, buildIndexLine, compactFailure, resultDigest, short } from '../lib/linear.js'
 import { buildIndexFromEntries, queryBlockIndex } from '../lib/block-index.js'
 
-test('卡片预算：on 为新卡预留，shadow 只生成不预留，旧卡始终计价', () => {
-  assert.deepEqual(countBlockCards([{ cards: ['[HANDOFF v1 age=0]\n主人：「甲」', '[HANDOFF v1 age=1]\n主人：「乙」'] }]), {
-    total: 2,
-    aged: 1,
-  })
-  assert.deepEqual(resolveCardBudget({ total: 0, aged: 0 }, { mode: 'on', cap: 3, reserve: 700 }), {
-    live: 0, aged: 0, canGenerate: true, paid: 1, reserve: 700,
-  })
-  assert.deepEqual(resolveCardBudget({ total: 0, aged: 0 }, { mode: 'shadow', cap: 3, reserve: 700 }), {
-    live: 0, aged: 0, canGenerate: true, paid: 0, reserve: 0,
-  })
-  assert.deepEqual(resolveCardBudget({ total: 2, aged: 1 }, { mode: 'shadow', cap: 3, reserve: 700 }), {
-    live: 2, aged: 1, canGenerate: true, paid: 1, reserve: 700,
-  })
-  assert.deepEqual(resolveCardBudget({ total: 3, aged: 3 }, { mode: 'on', cap: 3, reserve: 700 }), {
-    live: 3, aged: 3, canGenerate: false, paid: 3, reserve: 2100,
-  })
-})
-
-test('配置透传：blockSummary / toolPrune / 投影参数不会在加载时丢失', () => {
+test('配置透传：toolPrune / 投影参数不会在加载时丢失', () => {
   const cfg = resolveConfig({
-    blockSummary: { mode: 'on' },
     toolPrune: { mode: 'shadow' },
     farShare: 0.2,
     factCap: 60,
     keywordCap: 24,
-    strategy: 'event',
   })
-  assert.equal(cfg.blockSummary.mode, 'on')
   assert.equal(cfg.toolPrune.mode, 'shadow')
   assert.equal(cfg.farShare, 0.2)
   assert.equal(cfg.factCap, 60)
   assert.equal(cfg.keywordCap, 24)
-  assert.equal(cfg.strategy, 'event')
 
   const checked = FishLinearEngine.Config['~standard'].validate({
-    blockSummary: { mode: 'on' },
     toolPrune: { mode: 'shadow' },
-    strategy: 'event',
   })
   assert.equal(checked.issues, undefined)
 })

@@ -38,26 +38,12 @@ function makeSession(farCount) {
 const keywordChars = (out) =>
   out.entries.filter((entry) => String(entry.text).includes('词：')).reduce((sum, entry) => sum + estimate(entry.text), 0)
 
-test('远段不再整段丢：预算紧时仍装进一部分', () => {
-  const { blocks, entries } = makeSession(20)
-  const out = projectRegion({ entries, blocks, targetTokens: 1400, estimate })
-  assert.ok(out.stats.far >= 1, `远段不该归零，实际 ${out.stats.far}`)
-  assert.ok(out.stats.far < 20, `预算紧时不该全装，实际 ${out.stats.far}`)
-})
-
-test('远段有硬上限：最多吃 target × farShare', () => {
-  const target = 1400
-  const { blocks, entries } = makeSession(20)
-  const out = projectRegion({ entries, blocks, targetTokens: target, estimate })
-  const used = keywordChars(out)
-  assert.ok(used > 0, '这一档应该有远段')
-  assert.ok(used <= Math.floor(target * DEFAULT_FAR_SHARE) + 40, `远段用了 ${used} 字符，超过上限`)
-})
-
-test('预算极小：远段跳过，但每个块仍有落脚点', () => {
+test('预算极小：逐级降到界桩后，每个块仍有落脚点', () => {
   const { blocks, entries } = makeSession(6)
   const out = projectRegion({ entries, blocks, targetTokens: 300, estimate })
-  assert.equal(out.stats.far, 0, '空间不够时不该硬塞远段')
+  const lines = out.entries.map((entry) => String(entry.text))
+  assert.ok(lines.some((line) => line.includes('【界桩】')), '预算极小时关键词档应被界桩吃掉')
+  assert.ok(!lines.some((line) => /^\[块 seq \d+-\d+\] 原文按 seq 取回$/.test(line)), '不应留逐块指针')
   const covered = (block) => out.entries.some((entry) => {
     const text = String(entry.text ?? '')
     const span = /^\[块 seq (\d+)(?:-(\d+))?\]/.exec(text)
@@ -102,15 +88,4 @@ test('行成本封顶：同预算下原文块变多，且不超目标', () => {
   const capped = projectRegion({ entries, blocks, targetTokens: target, estimate, factCap: 60, keywordCap: 24 })
   assert.ok(capped.stats.near >= plain.stats.near, `封顶后原文块 ${capped.stats.near} 少于不封顶 ${plain.stats.near}`)
   assert.ok(capped.stats.tokens <= target, `超预算：${capped.stats.tokens}`)
-})
-
-test('行成本封顶：冻结行不被重裁（否则前缀会漂）', () => {
-  const { blocks, entries } = makeSession(12)
-  const first = projectRegion({ entries, blocks, targetTokens: 3000, estimate, factCap: 60, keywordCap: 24 })
-  // 把上一次的行原样喂回去，模拟下一次投影
-  const again = projectRegion({ entries: first.entries, blocks, targetTokens: 3000, estimate, factCap: 20, keywordCap: 10 })
-  const frozenBefore = first.entries.filter((entry) => String(entry.text).includes('[块 seq'))
-  const frozenAfter = again.entries.filter((entry) => String(entry.text).includes('[块 seq'))
-  const overlap = frozenBefore.filter((entry) => frozenAfter.some((other) => other.seq === entry.seq && other.text === entry.text))
-  assert.ok(overlap.length > 0, '已进过窗口的行应逐字节沿用')
 })

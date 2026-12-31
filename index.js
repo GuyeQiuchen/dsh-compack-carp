@@ -8,7 +8,7 @@
  *
  * 投影规则（lib/linear.js）：
  *   - 最近几块：原文逐条保留；
- *   - 中段：每块一条事实（没摘要=两行『用户』/↑『助手』各带 seq；有摘要=[块 seq a-b] + 一句）；
+ *   - 中段：每块一条事实（两行『用户』/↑『助手』，各带 seq）；
  *   - 远段：每块只剩关键词，外加一条「关键词 → seq」索引，供 search/recall 取回。
  * 旧检查点一律折成指针，避免上一次的检查点正文被原样重复（雪球的根）。
  */
@@ -17,7 +17,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { unknownTypesOf } from './lib/blocks.js'
 import {
-  assignBlocks, projectRegion, countCardsInEntries, buildIndexLine, parseCarriedBlocks, blockSpanOf, groupBlocksForFacts, resultDigest, compactFailure, stripReminders, sessionAlert, unknownAlert,
+  assignBlocks, projectRegion, buildIndexLine, parseCarriedBlocks, blockSpanOf, resultDigest, compactFailure, stripReminders, sessionAlert, unknownAlert,
   DEFAULT_FAR_SHARE, DEFAULT_FACT_CAP, DEFAULT_KEYWORD_CAP,
 } from './lib/engine/api.js'
 // —— 决策报告（可删）：写一份 last-report.json，供 jiyu_inspect 读。
@@ -25,12 +25,8 @@ import { makeReport, writeReport, reportDir } from './lib/report.js'
 import { buildContextDirectory, normalizeDirectoryConfig } from './lib/context-directory.js'
 import { resolveActiveFromSeq, normalizeActiveProtection } from './lib/active-protection.js'
 import { buildIndexFromEntries, saveBlockIndex } from './lib/block-index.js'
-import { summarizeBlocks, normalizeSummaryConfig, eventShares, resolveModelTarget } from './lib/block-summary.js'
-import { mergeEvents, mergeSentences, eventKey, normalizeMergeConfig } from './lib/event-merge.js'
-import { countBlockCards, resolveCardBudget } from './lib/card-budget.js'
 // —— 操作账本：只记本次压缩里做了什么，不继承、不判断重要性。
-import { collectOperationLedger, prependEntry } from './lib/operation-ledger.js'
-import { buildDialoguePool, generateCard, normalizeConfig, extractCard, estimateTokens as estimateHandoffTokens, HANDOFF_DEFAULTS, CARD_HEAD } from './lib/handoff.js'
+import { prependEntry } from './lib/operation-ledger.js'
 // —— 工具结果即时小切（tools/post-execute；默认 on，shadow 只算不写，仅测试诊断用）。
 import { pruneToolResultImmediate, resolveToolPruneConfig, CUT_PLACEHOLDER, isCutPlaceholder } from './lib/tool-prune.js'
 import { saveToolOutput, removeToolOutput } from './lib/tool-archive.js'
@@ -103,6 +99,9 @@ const DEFAULT_CAP = 65536
 /** 近段逐条渲染的放宽尺度：比条目渲染的默认尺度宽，近段更接近原话。 */
 const NEAR_TEXT_TOKENS = 2048
 const NEAR_USER_TOKENS = 4096
+/** 继承块从会话日志还原 endSeq 时每块最多扫描的 seq 跨度（兜底上限）。 */
+const CARRIED_SPAN_SCAN_LIMIT = 20000
+const CARRIED_SPAN_EVENT_TYPES = new Set(['user/message', 'assistant/message', 'tool/result', 'system/message', 'developer/message'])
 /** 投影至少要压掉一成，否则不如直接交基类的结果。 */
 const SHRINK_KEEP = 0.85
 /** 读不到 thresholdRatio 时按这个算（2026-12-01 起包默认 0.5）。 */
@@ -123,7 +122,7 @@ function clampRatio(value) {
 /**
  * 读数值型配置：空串 / null / 布尔值当「没写」，退回默认值。
  * 直接 Number('') 会变成 0——farShare 被夹到 0.1、factCap / keywordCap 变成 0（不封顶），
- * 与「没配置」的默认语义相反（与 handoff / blockSummary / toolPrune 的 numberOr 同口径）。
+ * 与「没配置」的默认语义相反（与 toolPrune 的 numberOr 同口径）。
  * @param value - 配置原值。
  * @param fallback - 缺省值。
  * @returns 数值。
@@ -263,28 +262,23 @@ function collectNodes(prepared, digests = new Map(), unknown = null) {
     // 只有 source.kind === 'user' 才是人真正打的字；time-context、runtime-context、
     // skill-catalog、tool-jobs、compact-checkpoint 这些是注入的，不当话题块。
     const isUser = type.includes('user') && kind === 'user'
-    // 旧检查点：正文默认不进投影（会被 pointerize 折成指针），但里面的 HANDOFF 卡片要捞出来，
-    // 否则上一次注入的卡片永远读不到，C3 降级就不存在。
+    // 旧检查点：正文默认不进投影，只从 source 带上块行和近段原文范围。
     if (kind === 'compact-checkpoint') {
-      // 旧检查点：正文默认不投影（会被 pointerize 折成指针），但两样东西要带走——
-      // ① HANDOFF 卡片；② 正文里的块行（逐级退要认出每行原来的档位，2026-12-11 主人定）。
+      // 正文里的块行（逐级退要认出每行原来的档位，2026-12-11 主人定）。
       let body = ''
       try {
         body = textOf(prepared.session.deriveEventMessage(event))
       } catch {
         body = ''
       }
-      const card = body === '' ? '' : extractCard(body)
-      // cardSource 让 assignBlocks 知道"这张卡是真的"；统计卡数只认这些，
-      // 免得工具输出里打印的卡片字样（测试 fixture）被当成活卡挤掉预留（2026-12-09 首压实测）。
       out.push({
         seq: Number(seq),
         role: 'other',
-        text: card,
+        text: '',
         time: event?.time,
-        cardSource: 'checkpoint',
+        checkpoint: true,
         carryText: body,
-        carryOnly: card === '',
+        carryOnly: true,
         // 新策略写进 source 的近段原文块范围；下一轮按范围从事件日志重建，不靠旧检查点正文。
         carryRawBlocks: Array.isArray(source?.jiyuRawBlocks) ? source.jiyuRawBlocks : [],
         // 新策略写进 source 的生成行（事实/关键词）。有这份就只解析它，不再扫正文，
@@ -400,7 +394,7 @@ export function dropToolResultEntries(entries, byResult = new Map(), referenced 
  * 注入类消息的来源（user/message 的 source.kind）。
  * 这些内容每次都会重新注入，折进检查点只是重复占预算，所以压缩时整条丢掉。
  * 2026-12-10（主人定）：所有快照都过滤，旧的快照没有用。
- * 注意 compact-checkpoint 不在列：卡片要从里面捞。
+ * 注意 compact-checkpoint 不在列：检查点要从里面捞。
  */
 /**
  * 这个 source.kind 算不算注入类（压缩时整条丢掉）。
@@ -464,13 +458,60 @@ function normalizeRawRanges(values) {
 }
 
 /**
- * 把投影结果里仍留在近段的原文块收成 seq 范围，写进检查点 source。
- * @param strategy - 当前策略。
- * @param projectedFinal - 投影结果。
- * @returns `[{ start, end }]`，legacy 为空。
+ * 两行事实行只记录 startSeq 和 replySeq，parseCarriedBlocks 只能把 endSeq 估成 replySeq+1。
+ * 这里按相邻块边界从会话原始日志补回真实 endSeq（取区间内最后一个非注入、非检查点消息事件的 seq+1），
+ * 让继承块后续降级成关键词行、写进上下文目录和统计区间时不漏掉后半段的工具与回答。
+ * 行文本本身不动，冻结行照旧逐字节保留。
+ * @param carriedBlocks - 从上一份检查点解析出的继承块（原地补 endSeq）。
+ * @param session - 会话对象（按 seq 读原始事件）。
+ * @param otherStarts - 其他块（新建块 / 近段原文重建块）的 startSeq，用作右边界。
  */
-export function checkpointRawBlocks(strategy, projectedFinal) {
-  if (strategy !== 'event') return []
+function restoreCarriedEndSeq(carriedBlocks, session, otherStarts) {
+  const list = Array.isArray(carriedBlocks) ? carriedBlocks : []
+  if (list.length === 0 || session === null || session === undefined) return
+  const boundaries = [...new Set([
+    ...list.map((block) => Number(block.startSeq)).filter(Number.isFinite),
+    ...(Array.isArray(otherStarts) ? otherStarts : []).map(Number).filter(Number.isFinite),
+  ])].sort((a, b) => a - b)
+  const firstBoundaryAbove = (seq) => {
+    let lo = 0
+    let hi = boundaries.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (boundaries[mid] <= seq) lo = mid + 1
+      else hi = mid
+    }
+    return lo < boundaries.length ? boundaries[lo] : Infinity
+  }
+  for (const block of list) {
+    const startSeq = Number(block?.startSeq)
+    if (!Number.isInteger(startSeq) || startSeq < 0) continue
+    const upperBound = firstBoundaryAbove(startSeq)
+    const stop = Math.min(upperBound - 1, startSeq + CARRIED_SPAN_SCAN_LIMIT - 1)
+    if (stop < startSeq) continue
+    let lastSeq = -1
+    for (let seq = startSeq; seq <= stop; seq += 1) {
+      const event = eventAt(session, seq)
+      if (event === undefined || event === null || !CARRIED_SPAN_EVENT_TYPES.has(String(event.type ?? ''))) continue
+      const kind = String(event?.data?.source?.kind ?? event?.data?.message?.source?.kind ?? '')
+      if (kind === 'compact-checkpoint' || INJECTED_SOURCE_KINDS.has(kind)) continue
+      lastSeq = seq
+    }
+    if (lastSeq >= startSeq) {
+      const parsedEnd = Number(block.endSeq)
+      const restored = lastSeq + 1
+      block.endSeq = Number.isFinite(parsedEnd) ? Math.max(parsedEnd, restored) : restored
+      if (Number.isFinite(upperBound) && block.endSeq > upperBound) block.endSeq = upperBound
+    }
+  }
+}
+
+/**
+ * 把投影结果里仍留在近段的原文块收成 seq 范围，写进检查点 source。
+ * @param projectedFinal - 投影结果。
+ * @returns `[{ start, end }]`。
+ */
+export function checkpointRawBlocks(projectedFinal) {
   const ranges = Array.isArray(projectedFinal?.stats?.nearRawBlocks) ? projectedFinal.stats.nearRawBlocks : []
   return ranges
     .map((range) => ({ start: Number(range?.start), end: Number(range?.end) }))
@@ -495,7 +536,7 @@ function referencedResultSeqs(entries) {
 /**
  * 新策略上一轮留在近段的原文块：按 source 里的 seq 范围从事件日志重建。
  *
- * 不复制旧检查点正文——正文里同时有事实行、关键词行、卡片和账本，整条继承会把
+ * 不复制旧检查点正文——正文里同时有事实行、关键词行和账本，整条继承会把
  * 已经降档的内容重新带回近段。这里只取原事件，按原来的编译/过滤规则重编，再以
  * `carried: 0` 的原文块身份接回 FIFO。
  *
@@ -589,11 +630,10 @@ export class FishLinearEngine extends DefaultEngine {
     // 小切是附加功能：任何配置/监听失败都退回 off，绝不能连累鲫鱼启动。
     this.toolPruneConfig = { mode: 'off' }
     try {
-      // strategy 一起传进去：new 策略（event）下小切走独立模式（『已切』行文），legacy 不变。
-      // 小切自己有 strategy（legacy/event）；没写才跟压缩策略走。
+      // 小切保留自己的双模式；没写时跟主压缩走，而主压缩现在固定为 event。
       this.toolPruneConfig = resolveToolPruneConfig({
         ...(config?.toolPrune ?? {}),
-        strategy: String(config?.toolPrune?.strategy ?? config?.strategy ?? 'legacy'),
+        strategy: String(config?.toolPrune?.strategy ?? 'event'),
       })
       this._installToolPrune(ctx)
     } catch (error) {
@@ -765,8 +805,6 @@ export class FishLinearEngine extends DefaultEngine {
     const compileNodes = COMPILER.compileNodes
     try {
       signal?.throwIfAborted()
-      // 两套策略只在压缩这一刻读一次；后面重建近段原文、摘要和投影都要用。
-      const strategy = this.config?.strategy === 'event' ? 'event' : 'legacy'
       const cap = resolveCap(this, prepared)
       const digests = collectToolDigests(prepared)
       const nodes = collectCompileNodes(prepared)
@@ -791,7 +829,7 @@ export class FishLinearEngine extends DefaultEngine {
       // 上一份检查点若带 event 近段范围，按范围重建原文块；只认最新那份检查点，
       // 免得更早的检查点元数据把同一段原文再带一遍。
       const latestCheckpoint = collected
-        .filter((node) => node.cardSource === 'checkpoint')
+        .filter((node) => node.checkpoint === true)
         .reduce((best, node) => (best === null || Number(node.seq) > Number(best.seq) ? node : best), null)
       // 切回 legacy 也照样读：source 里的近段原文范围是上一轮 event 留下的，
       // 不该因为本轮换了策略就把上一轮还在近段的原文整段丢掉（2026-12-14 修）。
@@ -807,10 +845,6 @@ export class FishLinearEngine extends DefaultEngine {
         })
         .filter((block) => block.startSeq < Number(blocks[0]?.startSeq ?? Infinity))
         .sort((a, b) => a.startSeq - b.startSeq)
-      for (const block of carried) blocks.unshift(block)
-      if (nodes.length === 0 || blocks.length === 0) {
-        return { ...result, linear: { skipped: 'empty-region' } }
-      }
       // 近段按放宽尺度逐条编：这样投影的输入是「更接近原话」的行。
       const budget = {
         textTokens: Math.max(Number(this.config?.textTokens ?? 0), NEAR_TEXT_TOKENS),
@@ -829,8 +863,24 @@ export class FishLinearEngine extends DefaultEngine {
           placeholder: this.toolPruneConfig?.placeholder ?? CUT_PLACEHOLDER,
         })
         : { blocks: [], entries: [] }
-      if (carriedRaw.blocks.length > 0) {
-        blocks = [...blocks, ...carriedRaw.blocks].sort((a, b) => Number(a.startSeq) - Number(b.startSeq))
+      restoreCarriedEndSeq(carried, prepared.session, [
+        ...blocks.map((block) => Number(block.startSeq)),
+        ...carriedRaw.blocks.map((block) => Number(block.startSeq)),
+      ])
+      // 继承块不再用循环 unshift（会把多块继承的前缀翻成倒序）；合并后统一按 startSeq 升序，
+      // 保证 projectRegion 内 ownersOf 二分查找和目录/报告统计拿到正确块区间。
+      blocks = [...carried, ...blocks, ...carriedRaw.blocks]
+        .sort((a, b) => Number(a.startSeq) - Number(b.startSeq))
+      if (nodes.length === 0 || blocks.length === 0) {
+        // 区段里只剩空继承壳和注入消息等极端情况：退回基类编译并返回完整的 entries/stats，
+        // 不再返回缺字段的对象让事务层读 compiled.entries.length 抛 TypeError。
+        const fallback = await getBase()
+        return {
+          ...fallback,
+          provider: PROVIDER,
+          model: MODEL,
+          linear: { skipped: 'empty-region' },
+        }
       }
       // 1.5.8-next：当前任务保护（默认开）和上下文目录（默认开）都只依赖 seq/turn，不调模型。
       const activeConfig = normalizeActiveProtection(this.config?.activeProtection ?? {})
@@ -860,25 +910,7 @@ export class FishLinearEngine extends DefaultEngine {
           Math.min(triggerTokens * TARGET_SHARE, Math.max(generousTokens, baseTokens) * SHRINK_KEEP),
         ),
       )
-      // —— 卡片预算（2026-12-09 B 方案，主人定）
-      // 上下文里同时最多三张卡（原文/事件/关键词各一张）。已经在检查点里的卡，
-      // 是块正文的一部分，token 已经被各自那一档算进去了；唯一"加在预算之上"的是
-      // 这次新生成的那一张，所以按它预留 1,200，从 target 里先扣掉。
-      const CARD_CAP = 3
-      // 默认与 lib/handoff.js 的 HANDOFF_DEFAULTS.maxTokens（700）对齐，别各写一个数。
-      const CARD_RESERVE = Math.max(0, Math.min(2000, Number(this.config?.handoff?.maxTokens ?? HANDOFF_DEFAULTS.maxTokens) || HANDOFF_DEFAULTS.maxTokens))
-      const handoffConfig = normalizeConfig(this.config?.handoff ?? {})
-      // 只数来自上一份检查点的卡；shadow 允许生成但不注入，所以不占预留。
-      const initialCardBudget = resolveCardBudget(countBlockCards(blocks), {
-        mode: handoffConfig.mode,
-        cap: CARD_CAP,
-        reserve: CARD_RESERVE,
-      })
-      let cardsLive = initialCardBudget.live
-      let cardsToPay = initialCardBudget.paid
-      let willGenerateCardFinal = initialCardBudget.canGenerate
-      let reserveTokens = initialCardBudget.reserve
-      let effectiveTarget = Math.max(1024, targetTokens - reserveTokens)
+      const effectiveTarget = Math.max(1024, targetTokens)
       // 2026-12-10（主人定）：成功的工具结果不再进近段——它只是"当时看到的输出"，
       // 我做了什么已经写在话里；失败由 dropToolResultEntries 留一行 compactFailure。
       // 结果原文都在会话日志里，按 seq 可取回，所以这不是丢数据，只是不重复背一遍。
@@ -900,199 +932,32 @@ export class FishLinearEngine extends DefaultEngine {
       const currentEntrySeqs = new Set(filtered.entries.map((entry) => Number(entry?.seq)))
       const carriedRawEntries = carriedRaw.entries.filter((entry) => !currentEntrySeqs.has(Number(entry?.seq)))
       const projectionEntries = [...filtered.entries, ...carriedRawEntries]
-      // —— 块摘要（可选，默认 off）：让模型把每块压成一句，事件行与检索索引都用它。
-      // 先估一遍近段，只把预计会掉出近段的新块送去摘要；留在近段的块不调模型，
-      // 否则摘要不进检查点正文，下一轮重建也带不走（2026-12-14 修）。
-      // 五合一（2026-12-11 主人定）：连续 5 个回合并成一条事实，交给模型写一句。
-      const groupSize = Number(normalizeSummaryConfig(this.config?.blockSummary ?? {}).groupBlocks ?? 5)
-      const carriedBlocks = blocks.filter((block) => block.carried !== undefined)
-      const freshBlocks = blocks.filter((block) => block.carried === undefined)
-      const summaryTarget = resolveModelTarget(this.config?.blockSummary ?? {}, this.config?.handoff ?? {})
-      const summaryConfig = {
-        ...normalizeSummaryConfig(this.config?.blockSummary ?? {}),
-        ...summaryTarget,
-      }
-      let summaryInfo = { status: 'skipped', reason: 'off', grouped: false }
-      let blockSummaries = new Map()
-      let summaryInput = []
-      let summaryCoverage = 0
-      const projectionOptions = (reserve, shareSet, extra = {}) => ({
+      const projectionOptions = () => ({
         entries: projectionEntries,
         blocks,
         targetTokens,
-        handoffReserve: reserve,
         estimate: estimateTokens,
         nearBlocks: DEFAULT_NEAR_BLOCKS,
         midMax: DEFAULT_MID_MAX,
         farWords: DEFAULT_FAR_WORDS,
         farShare: numberSetting(this.config?.farShare, DEFAULT_FAR_SHARE),
         factCap: numberSetting(this.config?.factCap, DEFAULT_FACT_CAP),
-        keywordCap: numberSetting(
-          this.config?.keywordCap,
-          extra.keywordCapFallback ?? DEFAULT_KEYWORD_CAP,
-        ),
-        strategy,
-        summaries: extra.summaries ?? new Map(),
-        mergeKeys: extra.mergeKeys ?? null,
-        mergedSummaries: extra.mergedSummaries ?? new Map(),
-        nearShare: shareSet.near,
-        midShare: shareSet.mid,
-        keywordShare: shareSet.keyword,
+        keywordCap: numberSetting(this.config?.keywordCap, DEFAULT_KEYWORD_CAP),
+        nearShare: numberSetting(this.config?.nearShare, 0.79),
+        midShare: numberSetting(this.config?.midShare, 0.15),
+        keywordShare: numberSetting(this.config?.keywordShare, 0.05),
         activeFromSeq,
       })
-      let shares = eventShares(false, this.config ?? {})
-      let previewShares = null
-      let previewNearStarts = new Set()
-      if (summaryConfig.mode === 'on' && strategy === 'event') {
-        previewShares = eventShares(true, this.config ?? {})
-        // 只做一次投影估算（不调模型），拿到预计近段原文块。
-        const preview = projectRegion(projectionOptions(reserveTokens, previewShares))
-        previewNearStarts = new Set((preview.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
-        const nearFreshBlocks = []
-        const candidates = []
-        for (const block of freshBlocks) {
-          if (previewNearStarts.has(Number(block.startSeq))) nearFreshBlocks.push(block)
-          else candidates.push(block)
-        }
-        const groupedCandidates = groupBlocksForFacts(candidates, groupSize)
-        blocks = [...carriedBlocks, ...groupedCandidates, ...nearFreshBlocks]
-        // 独立检查点卡片块不送模型；继承块本来就不在这里。
-        summaryInput = groupedCandidates.filter((block) => block.checkpointCard !== true)
-        try {
-          const llmForSummary = typeof this.ctx?.get === 'function' ? this.ctx.get('llm') : undefined
-          const out = await summarizeBlocks({ blocks: summaryInput, config: summaryConfig, llm: llmForSummary, signal })
-          blockSummaries = out.summaries
-          summaryInfo = {
-            status: out.status,
-            reason: out.reason ?? '',
-            batches: out.batches ?? 0,
-            written: out.written ?? 0,
-            elapsedMs: out.elapsedMs ?? 0,
-            grouped: true,
-          }
-        } catch (error) {
-          summaryInfo = { status: 'error', reason: String(error?.message ?? error).slice(0, 120), grouped: true }
-        }
-        // 摘要挂到块上：分档、关键词提取、关键词行渲染都靠 block.summary 判断。
-        for (const block of blocks) {
-          const key = `${Number(block.startSeq)}-${Number(block.endSeq) - 1}`
-          const said = blockSummaries.get(key)
-          if (typeof said === 'string' && said !== '') block.summary = said
-        }
-        // 没拿到摘要的组拆回一回合一条；整批失败则全部回到原始 fresh 块。
-        if (blockSummaries.size === 0) {
-          blocks = [...carriedBlocks, ...freshBlocks]
-          summaryInfo = { ...summaryInfo, grouped: false }
-        } else {
-          blocks = blocks.flatMap((block) => {
-            if (block.grouped === undefined || block.summary !== undefined) return [block]
-            return Array.isArray(block.members) && block.members.length > 0 ? block.members : [block]
-          })
-        }
-        summaryCoverage = summaryInput.length === 0 ? 0 : blockSummaries.size / summaryInput.length
-        shares = eventShares(summaryCoverage >= 0.5, this.config ?? {})
+      const shares = {
+        near: numberSetting(this.config?.nearShare, 0.79),
+        mid: numberSetting(this.config?.midShare, 0.15),
+        keyword: numberSetting(this.config?.keywordShare, 0.05),
       }
-      // —— 事件合并（分层：摘要之后、降级之前）。只把"有摘要的事件行"丢给模型判同题，
-      // 它说能并的才并；它说没有/调用失败，投影就照常降级。见 lib/event-merge.js。
-      let mergeInfo = { status: 'skipped', reason: 'off' }
-      let mergeKeys = null
-      let mergedSummaries = new Map()
-      if (strategy === 'event' && blockSummaries.size >= 2 && typeof this.ctx?.get === 'function') {
-        let mergeNearStarts = previewNearStarts
-        // 模型失败时份额会从 69/20/10 退回 79/15/5，近段变大；重新估一次，
-        // 别把已经回到近段的摘要再拿去合并（2026-12-14 修）。
-        if (previewShares !== null && Number(shares.near) !== Number(previewShares.near)) {
-          const nearPreview = projectRegion(projectionOptions(reserveTokens, shares))
-          mergeNearStarts = new Set((nearPreview.stats.nearRawBlocks ?? []).map((range) => Number(range.start)))
-        }
-        const lines = []
-        for (const block of blocks) {
-          if (mergeNearStarts.has(Number(block.startSeq))) continue
-          const from = Number(block.startSeq)
-          const to = Number(block.endSeq) - 1
-          const said = blockSummaries.get(`${from}-${to}`)
-          if (typeof said !== 'string' || said === '') continue
-          lines.push({ from, to, text: said, key: eventKey(from, to) })
-        }
-        if (lines.length >= 2) {
-          try {
-            const outMerge = await mergeEvents({
-              // 只把"相邻且都有摘要"的段交给模型，避免让它串过没摘要的块。
-              lines: lines.map((line) => ({ from: line.from, to: line.to, text: line.text })),
-              config: { ...normalizeMergeConfig(this.config?.blockSummary ?? {}) },
-              llm: this.ctx.get('llm'),
-              signal,
-            })
-            // F4：模型跑通了就是"它说没得并"，要传空 Map 挡住词重合兜底；
-            // 只有调用失败/没模型时才留 null（表示"这次没有模型判断"，退回老规则）。
-            if (outMerge.status === 'ok') mergeKeys = new Map()
-            if (outMerge.pairs.length > 0) {
-              // 只认真正首尾相接的对：中间有块没摘要时，lines 里相邻的两条在实际事件里可能隔着东西，
-              // 照模型给的序号并会把"没被批准的那一对"并掉（2026-12-09 自查发现）。
-              const usable = outMerge.pairs.filter(([i, j]) => lines[j].from === lines[i].to + 1)
-              // 存成 Map：投影不只认"前一条"，还要核对后一条正是模型给的那条（见 lib/linear.js）。
-              mergeKeys = new Map(usable.map(([i, j]) => [
-                eventKey(lines[i].from, lines[i].to),
-                eventKey(lines[j].from, lines[j].to),
-              ]))
-              // 第二跳：让模型把每对合成一句（同类事件，精度掉不了多少，但省字）。
-              // 失败就退回"A；B"直接拼，投影那边已经兜住了。
-              const items = usable.map(([i, j]) => ({
-                from: lines[i].from,
-                to: lines[j].to,
-                a: lines[i].text,
-                b: lines[j].text,
-              }))
-              const outRewrite = await mergeSentences({
-                items,
-                config: normalizeMergeConfig(this.config?.blockSummary ?? {}),
-                llm: this.ctx.get('llm'),
-                signal,
-              })
-              mergedSummaries = outRewrite.merged
-              mergeInfo.rewritten = outRewrite.merged.size
-              mergeInfo.rewriteStatus = outRewrite.status
-            }
-            mergeInfo = { ...mergeInfo, status: outMerge.status, pairs: outMerge.pairs.length, elapsedMs: outMerge.elapsedMs ?? 0 }
-          } catch (error) {
-            mergeInfo = { status: 'error', reason: String(error?.message ?? error).slice(0, 80) }
-          }
-        }
-      }
-      const projectOnce = (reserve) => projectRegion(projectionOptions(reserve, shares, {
-        summaries: blockSummaries,
-        mergeKeys,
-        mergedSummaries,
-        // 2026-12-11（主人定）：用模型时关键词份额 10%，一行能放更多词——
-        // 一行给 24 token 只够两个词，合并 5/10 回合的词会被裁掉。
-        // 所以模型模式下按"更宽的一行"给（默认 60 token ≈ 8~10 个词），
-        // 配置里显式写 keywordCap 仍然优先。
-        keywordCapFallback: blockSummaries.size > 0 ? DEFAULT_KEYWORD_CAP * 2.5 : DEFAULT_KEYWORD_CAP,
-      }))
-      let projectedFinal = projectOnce(reserveTokens)
-      // 先按来源估计投影一次，再按真渲染结果复核；预算变化时最多重投影一次。
-      const rendered1 = countCardsInEntries(projectedFinal.entries)
-      const budget1 = resolveCardBudget(rendered1, { mode: handoffConfig.mode, cap: CARD_CAP, reserve: CARD_RESERVE })
-      cardsLive = budget1.live
-      cardsToPay = budget1.paid
-      willGenerateCardFinal = budget1.canGenerate
-      if (budget1.reserve !== reserveTokens) {
-        reserveTokens = budget1.reserve
-        effectiveTarget = Math.max(1024, targetTokens - reserveTokens)
-        projectedFinal = projectOnce(reserveTokens)
-        const rendered2 = countCardsInEntries(projectedFinal.entries)
-        const budget2 = resolveCardBudget(rendered2, { mode: handoffConfig.mode, cap: CARD_CAP, reserve: CARD_RESERVE })
-        cardsLive = budget2.live
-        cardsToPay = budget2.paid
-        willGenerateCardFinal = budget2.canGenerate
-        reserveTokens = budget2.reserve
-        effectiveTarget = Math.max(1024, targetTokens - reserveTokens)
-      }
+      const projectOnce = () => projectRegion(projectionOptions())
+      const projectedFinal = projectOnce()
       // —— 操作账本：只记本次压缩窗口里的文件/命令/失败/产物。
       // 不读旧账本、不继承、不判断重要性；没有工具调用就是空串。
-      const ledger = strategy === 'event'
-        ? { text: '', rows: [], stats: { files: 0, commands: 0, failures: 0, artifacts: 0 } }
-        : collectOperationLedger(prepared)
+      const ledger = { text: '', rows: [], stats: { files: 0, commands: 0, failures: 0, artifacts: 0 } }
       const ledgerText = ledger.text
       // —— 会话体量提醒：过 6 万条就顶一行，平时不占字。
       // 2026-11-24 为什么放在压缩时：体积没有天花板，真正的墙是日志解析与内存，
@@ -1188,62 +1053,8 @@ export class FishLinearEngine extends DefaultEngine {
       const withDirectory = directory.text === ''
         ? entries
         : prependEntry(entries, directory.text, Number(prepared?.shadowedSeqs?.[0] ?? 0), 'directory')
-      // —— 边界 handoff（默认 off）：把本次被压区间的对话交给模型挑摘录，塞进新 checkpoint 末尾。
-      // 实测（30 次真实压缩，29 次）区间第一条就是上一次的 checkpoint，所以"被压区间"≈"上次留下的近段"。
-      // 只挑不改（每条必须是原文子串）；任何失败都退回"无 H"，不让压缩失败。
-      let handoffInfo = { status: 'skipped', reason: 'off' }
-      let entriesFinal = withDirectory
-      let handoffTokens = 0
-      if (handoffConfig.mode !== 'off' && !willGenerateCardFinal) {
-        handoffInfo = { status: 'skipped', reason: 'card-cap' }
-      } else if (handoffConfig.mode !== 'off') {
-        try {
-          const pool = buildDialoguePool(nodes)
-          const ctx = this.ctx
-          const llm = typeof ctx?.get === 'function' ? ctx.get('llm') : undefined
-          const shadowed = Array.isArray(prepared?.shadowedSeqs) ? prepared.shadowedSeqs : []
-          const out = await generateCard({
-            pool,
-            fromSeq: Number(shadowed[0] ?? 0),
-            toSeq: Number(shadowed[shadowed.length - 1] ?? 0),
-            targetTokens,
-            config: this.config?.handoff ?? {},
-            llm,
-            provider: String(this.config?.handoff?.provider ?? ''),
-            model: String(this.config?.handoff?.model ?? ''),
-            signal,
-          })
-          handoffInfo = { status: out.status, reason: out.reason ?? '', tokens: out.tokens ?? 0, dropped: out.dropped ?? 0, truncated: out.truncated === true }
-          // 诊断：失败时留一段模型原样输出（≤200 字），shadow 阶段靠它定位。
-          if (typeof out.raw === 'string' && out.raw !== '') handoffInfo.raw = out.raw
-          // 2026-12-05：no-picks 两次都拿不到正文，加三项诊断看是"没想完"还是"没说话"。
-          if (typeof out.elapsedMs === 'number') handoffInfo.elapsedMs = out.elapsedMs
-          if (typeof out.outChars === 'number') handoffInfo.outChars = out.outChars
-          if (out.aborted === true) handoffInfo.aborted = true
-          if (typeof out.stop === 'string' && out.stop !== '') handoffInfo.stop = out.stop
-          // 2026-12-05（审查 C1）：光看 status 分不清卡在预算还是池子，也看不到卡片质量。
-          handoffInfo.mode = handoffConfig.mode
-          handoffInfo.poolLines = pool.length
-          if (typeof out.message === 'string' && out.message !== '') handoffInfo.message = out.message
-          if (typeof out.picks === 'number') handoffInfo.picks = out.picks
-          if (typeof out.rows === 'number') handoffInfo.rows = out.rows
-          // shadow 不注入，但要把卡片正文留一份，否则"有没有出卡"之外什么都评不了。
-          if (handoffConfig.mode === 'shadow' && out.status === 'generated' && out.text !== '') {
-            handoffInfo.preview = String(out.text).slice(0, 500)
-          }
-          if (out.status === 'generated' && out.text !== '') {
-            handoffTokens = estimateHandoffTokens(out.text)
-            if (handoffConfig.mode === 'on') {
-              // 内容对应的是区间最新边界，seq 就该用最新那条；原来挂最旧的，统计会偏。
-              const anchorSeq = Number(shadowed[shadowed.length - 1] ?? shadowed[0] ?? 0)
-              entriesFinal = [...withDirectory, { seq: anchorSeq, kind: 'handoff', text: out.text }]
-            }
-          }
-        } catch (error) {
-          handoffInfo = { status: 'error', reason: String(error?.message ?? error).slice(0, 120) }
-        }
-      }
-      const after = projectedFinal.stats.tokens + ledgerTokens + alertTokens + directoryTokens + (handoffConfig.mode === 'on' ? handoffTokens : 0)
+      const entriesFinal = withDirectory
+      const after = projectedFinal.stats.tokens + ledgerTokens + alertTokens + directoryTokens
       // 压不掉还不如不压：只有真的接近基线时才补跑基类，交回它的原样结果。
       if (baseTokens > 0 && after >= baseTokens * 0.98) {
         const fallback = await getBase()
@@ -1267,8 +1078,6 @@ export class FishLinearEngine extends DefaultEngine {
           before: baseTokens,
           after,
           stats: projectedFinal.stats,
-          strategy,
-          cards: { live: cardsLive, paid: cardsToPay, cap: CARD_CAP, reserve: reserveTokens, generated: willGenerateCardFinal },
           // 2026-12-10：注入类消息（运行时上下文/记忆体快照/技能目录等）整条不进上下文，这里记账。
           filteredInjects: { count: injectedSeqs.size, tokens: injectedTokens },
           // 2026-12-10（主人定）：成功的工具结果不进近段、不进事实行，这里记账看省了多少。
@@ -1306,9 +1115,6 @@ export class FishLinearEngine extends DefaultEngine {
           sessionEvents: maxSeq,
           blockTypes: Object.fromEntries(unknownTypes),
           ledger: ledger.rows.length === 0 ? null : ledger,
-          handoff: handoffInfo,
-          blockSummary: { ...summaryInfo, shares, coverage: Number(summaryCoverage.toFixed(2)) },
-          eventMerge: mergeInfo,
           // 旧字段保留为 null，兼容读 constraints 的旧读者。
           constraints: null,
           constraintTokens: 0,
@@ -1316,11 +1122,11 @@ export class FishLinearEngine extends DefaultEngine {
       )
       // 块级检索索引：只落本机 side 文件，不进检查点（见 lib/block-index.js 头部实测）。
       // 放在报告之后：报告失败也不影响压缩，索引失败更不该影响。
-      // 索引按"真发出去的行"建：合并后的行区间就是索引区间，取回才不会只拿到一半。
+      // 索引按"真发出去的行"建，取回才不会只拿到一半。
       saveBlockIndex(buildIndexFromEntries(projectedFinal.entries, blocks), sessionIdOf(prepared))
       // 新策略的近段原文块：把 seq 范围随检查点写进 source，下一轮按范围把原文块接回来。
       // 只存范围，不复制正文；正文下一轮从会话日志的原始事件重建。
-      const rawBlocks = checkpointRawBlocks(strategy, projectedFinal)
+      const rawBlocks = checkpointRawBlocks(projectedFinal)
       return {
         ...result,
         rawBlocks,
@@ -1329,10 +1135,6 @@ export class FishLinearEngine extends DefaultEngine {
         capped: after > cap,
         stats: { ...generous.stats, tokens: after, entries: entriesFinal.length },
         linear: {
-          strategy,
-          cardsLive,
-          cardsToPay,
-          reserveTokens,
           baseTokens,
           generousTokens,
           after,

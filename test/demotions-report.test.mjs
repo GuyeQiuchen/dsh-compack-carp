@@ -24,9 +24,6 @@ test('demotions 计入重建的 carried=0 原文块，留原文的算 asRaw', as
     const engine = Object.create(FishLinearEngine.prototype)
     engine.ctx = { get: () => undefined, logger: { warn() {}, info() {}, debug() {}, error() {} } }
     engine.config = resolveConfig({
-      strategy: 'event',
-      blockSummary: { mode: 'off' },
-      handoff: { mode: 'off' },
       toolPrune: { mode: 'off' },
       checkpointCap: 100000,
     })
